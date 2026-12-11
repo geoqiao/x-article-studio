@@ -110,30 +110,37 @@ export function normalizeSimpleHtml(source: string) {
       }
     }
   }
-  visit(marked.lexer(source), source, 0);
+  const tokens = /<(?:!--|br)/i.test(source) ? marked.lexer(source) : undefined;
+  if (tokens) visit(tokens, source, 0);
   edits.sort((a, b) => a.start - b.start);
   let cursor = 0;
   let markdown = '';
+  let delta = 0;
   const shifts: { start: number; end: number; original: number; delta: number }[] = [];
   for (const edit of edits) {
     if (edit.start < cursor) continue;
     markdown += source.slice(cursor, edit.start);
+    delta += edit.text.length - (edit.end - edit.start);
     shifts.push({ start: markdown.length, end: markdown.length + edit.text.length,
-      original: edit.start, delta: edit.text.length - (edit.end - edit.start) });
+      original: edit.start, delta });
     markdown += edit.text;
     cursor = edit.end;
   }
   markdown += source.slice(cursor);
   return {
     markdown,
+    tokens: markdown === source ? tokens : undefined,
     originalOffset(offset: number) {
-      let delta = 0;
-      for (const shift of shifts) {
-        if (offset < shift.start) break;
-        if (offset < shift.end) return shift.original;
-        delta += shift.delta;
+      let low = 0;
+      let high = shifts.length;
+      while (low < high) {
+        const middle = low + Math.floor((high - low) / 2);
+        if (offset < shifts[middle].start) high = middle;
+        else low = middle + 1;
       }
-      return offset - delta;
+      const shift = shifts[low - 1];
+      if (!shift) return offset;
+      return offset < shift.end ? shift.original : offset - shift.delta;
     },
   };
 }

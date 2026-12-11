@@ -3,7 +3,8 @@
 // and cover, downloads remote images, applies requested lossless conversions to a
 // temporary copy, then writes the playwright-cli scripts that create the X draft.
 // Needs only node: the website's checks are bundled in studio-core.mjs.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // larger images are downscaled by the 
 const MAX_SOURCE_BYTES = 40 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGES = 40;
+const IMAGE_CONCURRENCY = 6;
 const SUPPORTED = new Set(['.png', '.jpg', '.jpeg', '.webp', '.svg']);
 const IMAGE_FILE = /\.(png|jpe?g|webp|svg)$/i;
 
@@ -121,6 +123,18 @@ function addImage(path, reference, role) {
   return path;
 }
 
+async function mapConcurrent(items, processItem) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(IMAGE_CONCURRENCY, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await processItem(items[index], index);
+    }
+  }));
+  return results;
+}
+
 // Remote images are downloaded here so the website does not depend on the host's CORS policy.
 const workDirectory = mkdtempSync(join(tmpdir(), 'md2xarticle-'));
 const destinations = new Map();
@@ -137,20 +151,27 @@ async function download(reference, index) {
     const ext = type === 'image/jpeg' ? '.jpg' : type === 'image/webp' ? '.webp' : type === 'image/svg+xml' ? '.svg' : type === 'image/png' ? '.png' : extname(target.pathname).toLowerCase();
     if (!SUPPORTED.has(ext)) throw new Error(`unsupported type ${type || ext || 'unknown'}`);
     const name = `remote-${index}-${basename(decode(target.pathname)).replace(/[^\w.-]+/g, '-').replace(/\.[^.]*$/, '') || 'image'}${ext}`;
-    mkdirSync(join(workDirectory, 'remote'), { recursive: true });
+    await mkdir(join(workDirectory, 'remote'), { recursive: true });
     const path = join(workDirectory, 'remote', name);
-    writeFileSync(path, bytes);
-    files.set(path, bytes.byteLength);
-    destinations.set(reference, 'remote/' + name);
+    await writeFile(path, bytes);
+    return { path, size: bytes.byteLength, destination: 'remote/' + name };
   } catch (error) {
-    problems.push(`Remote image could not be downloaded (${error instanceof Error ? error.message : String(error)}): ${reference}`);
+    return { problem: `Remote image could not be downloaded (${error instanceof Error ? error.message : String(error)}): ${reference}` };
   } finally { clearTimeout(timer); }
 }
 
 const bodySources = plan.assets.filter((asset) => asset.kind === 'image').map((asset) => asset.source);
+const remoteImages = await mapConcurrent(bodySources.filter(isRemote), (reference, index) => download(reference, index + 1));
 let remoteIndex = 0;
 for (const reference of bodySources) {
-  if (isRemote(reference)) await download(reference, ++remoteIndex);
+  if (isRemote(reference)) {
+    const image = remoteImages[remoteIndex++];
+    if (image.problem) problems.push(image.problem);
+    else {
+      files.set(image.path, image.size);
+      destinations.set(reference, image.destination);
+    }
+  }
   else if (/^data:/i.test(reference)) problems.push(`Inline data: images are not supported; save the image as a file: ${reference.slice(0, 40)}…`);
   else { const path = locate(reference, 'Image'); if (path) addImage(path, reference, 'Image'); }
 }
@@ -208,14 +229,14 @@ const MAX_EMBEDDED_BYTES = 45 * 1024 * 1024;
 const uploads = [loaded, ...bodyImages, ...(coverInput ? [coverInput] : [])];
 const embed = uploads.reduce((total, path) => total + statSync(path).size, 0) <= MAX_EMBEDDED_BYTES;
 if (!embed) notes.push('Files total more than 45 MiB, so the script uploads them by path. If the upload step times out in the user’s Chrome, shrink the largest images first.');
-const upload = (path) => embed
-  ? { name: basename(path), mimeType: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream', base64: readFileSync(path).toString('base64') }
-  : path;
-
 const result = { article: articlePath, loaded, url, images: bodyImages, cover: cover ?? null, coverCandidates, transforms, problems, warnings, notes };
 if (!problems.length) {
   const template = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
-  const config = JSON.stringify({ url, files: [loaded, ...bodyImages].map(upload), coverInput: coverInput ? upload(coverInput) : null, expectsCover: Boolean(cover) });
+  const preparedUploads = embed ? await mapConcurrent(uploads, async (path) => ({
+    name: basename(path), mimeType: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream', base64: (await readFile(path)).toString('base64'),
+  })) : uploads;
+  const files = coverInput ? preparedUploads.slice(0, -1) : preparedUploads;
+  const config = JSON.stringify({ url, files, coverInput: coverInput ? preparedUploads.at(-1) : null, expectsCover: Boolean(cover) });
   writeFileSync(join(workDirectory, 'create.js'), template('./create.template.js').replace('__CONFIG__', () => config));
   writeFileSync(join(workDirectory, 'wait.js'), template('./wait.template.js'));
   result.create = join(workDirectory, 'create.js');

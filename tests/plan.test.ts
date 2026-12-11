@@ -114,6 +114,23 @@ describe('Markdown to X preparation plan', () => {
     expect(createPlan(source).issues.find(i => i.id === 'html')?.line).toBe(7);
   });
 
+  it('preserves the converter title, image placement and source lines after mixed edits', () => {
+    const source = [
+      '---', 'cover: cover.png', '---', '', '# **Title** [X][site]', '',
+      '<!-- private\r\nnote -->', '', 'Before<br>after', '', '![[photo.png|Photo]]', '',
+      '| A |', '| --- |', '| B |', '', '<div>Unsupported</div>', '',
+      '[site]: https://example.com',
+    ].join('\r\n');
+    const plan = createPlan(source, 'image');
+    expect(plan.title).toBe('Title X');
+    expect(plan.title).toBe(markdownToContentState(plan.markdown).title);
+    expect(plan.assets.map(({ kind, line }) => [kind, line])).toEqual([['image', 12], ['table', 14]]);
+    expect(plan.issues.map(({ id, line }) => [id, line])).toEqual([['table-image', 14], ['html', 18]]);
+    expect(plan.cover).toEqual({ source: 'cover.png', line: 2 });
+    expect(plan.markdown).toContain('Before  \nafter');
+    expect(plan.markdown).toContain('[site]: https://example.com');
+  });
+
   it('offers an explicit list conversion that keeps every nested item and inline format', () => {
     const source = '# Title\n\n- Parent **bold**\n  - Child [link](https://example.com)\n    1. Grandchild\n- Last\n\nAfter.';
     expect(createPlan(source).issues.some(i => i.id === 'nested-list')).toBe(true);

@@ -154,6 +154,53 @@ describe('asset preparation and source backups', () => {
     expect(result.issues.filter(i => i.severity === 'error')).toHaveLength(2);
   });
 
+  it('bounds image work and commits assets and errors in source order', async () => {
+    const started: number[] = [];
+    const completed: number[] = [];
+    let releaseFirst!: () => void;
+    const first = new Promise<void>(resolve => { releaseFirst = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: URL) => {
+      const id = Number(url.pathname.slice(1, -4));
+      started.push(id);
+      if (id === 1) await first;
+      completed.push(id);
+      return id === 2 || id === 5 ? new Response(null, { status: 404 }) : new Response(png);
+    }));
+    const sources = Array.from({ length: 8 }, (_, index) => `https://example.com/${index + 1}.png`);
+    const plan = createPlan(sources.map(src => `![Photo](${src})`).join('\n\n'));
+    const progress: AssetProgress[] = [];
+    const pending = prepareArticle(plan, new Map(), '', event => progress.push(event), new AbortController().signal);
+    expect(started).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(completed).toEqual([2, 3, 4, 5, 6]);
+    releaseFirst();
+    const result = await pending;
+    const expectedSources = sources.filter((_, index) => index !== 1 && index !== 4);
+    expect(result.assets.map(asset => asset.spec.source)).toEqual(expectedSources);
+    expect(result.bundle.assets.map(asset => asset.source)).toEqual(expectedSources);
+    expect(result.issues.map(issue => issue.id)).toEqual(['prepare-image-2', 'prepare-image-5']);
+    expect(progress.filter(event => event.state !== 'preparing').map(event => event.id)).toEqual(plan.assets.map(asset => asset.id));
+    disposeAssets(result.assets);
+  });
+
+  it('does not commit concurrent asset results after cancellation', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    bitmap.mockImplementation(async () => { await gate; return { width: 20, height: 10, close() {} }; });
+    const names = ['one.png', 'two.png'];
+    const plan = createPlan(names.map(name => `![Photo](${name})`).join('\n\n'));
+    const files = new Map(names.map(name => [name, new File([png], name)]));
+    const cache: AssetCache = new Map();
+    const controller = new AbortController();
+    const progress: AssetProgress[] = [];
+    const pending = prepareArticle(plan, files, '', event => progress.push(event), controller.signal, cache);
+    await vi.waitFor(() => expect(bitmap).toHaveBeenCalledTimes(2));
+    controller.abort();
+    release();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(cache.size).toBe(0);
+    expect(progress.map(event => event.state)).toEqual(['preparing', 'preparing']);
+  });
+
   it('keeps exact Markdown, local bytes, override mappings and errors in an incomplete backup', async () => {
     const file = new File([png], 'chosen.png');
     const markdown = '## No H1\n\n![A](missing/original.png)\n\n- Parent\n  - Child\n';

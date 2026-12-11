@@ -52,9 +52,9 @@ Relative paths are valid; importing a `.md` file simply does not grant the websi
 
 ## Standalone HTML preview
 
-Open [article-studio-preview.html](article-studio-preview.html) directly in a Chromium browser. It is the actual editor bundled into one file (about 4.5 MiB), including JavaScript, CSS, fonts, Mermaid, and license notices. No server or CDN is required for local editing, image preparation, rendering, or ZIP export. The example renders automatically on opening.
+Run `pnpm build:html`, then open the generated `article-studio-preview.html` directly in a Chromium browser. It bundles the editor, JavaScript, CSS, fonts, Mermaid, and license notices into one file. No server or CDN is required for local editing, image preparation, rendering, or ZIP export. The example renders automatically on opening.
 
-To regenerate it after a source change, run `pnpm build:html`. The generated HTML is ignored by Git. Remote images still need network access and CORS permission. Browser policies determine whether drafts persist from local files; ZIP export provides a portable backup. X handoff is available through the full app and companion, not the standalone file.
+The generated HTML is ignored by Git. Remote images still need network access and CORS permission. Browser policies determine whether drafts persist from local files; ZIP export provides a portable backup. X handoff is available through the full app and companion, not the standalone file.
 
 Test-coverage notes are under **How to use**. Main browser workflows were tested in Chrome, including offline rendering; draft creation in a real X account was confirmed on 2026-10-01; exhaustive format/browser coverage and X's final rendering of each format remain unverified.
 
