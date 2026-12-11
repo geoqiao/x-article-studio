@@ -1,45 +1,60 @@
 import { marked, type Token, type Tokens } from 'marked';
 import { parseFrontmatter } from '@kaitox/x-article';
+import { parse, postprocess, preprocess } from 'micromark';
+import { gfmTable } from 'micromark-extension-gfm-table';
 
 type Edit = { start: number; end: number; text: string };
 const IMAGE_EXTENSION = /\.(?:png|jpe?g|webp|gif|svg)$/i;
 
-/**
- * Lines of a document that are inside a fenced code block (1-based, ascending).
- * Shared by the text-level scans so examples inside code are never rewritten.
- */
+function* codeTokens(source: string) {
+  // Use source positions so container prefixes and multiline spans keep their
+  // original offsets. Parse GFM table cells separately, as in the article lexer.
+  const parser = parse({ extensions: [gfmTable()] });
+  const events = postprocess(parser.document().write(preprocess()(source, undefined, true)));
+  for (const [event, token] of events) {
+    if (event === 'enter' && (token.type === 'codeFenced' || token.type === 'codeIndented' || token.type === 'codeText')) {
+      yield token;
+    }
+  }
+}
+
+/** Lines of a document that are inside a fenced code block (1-based, ascending). */
 export function fencedLines(source: string): Set<number> {
   const lines = new Set<number>();
-  let fence: string | undefined;
-  source.split('\n').forEach((line, index) => {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
-      lines.add(index + 1);
-      fence = fence ? undefined : marker;
-      return;
-    }
-    if (fence) lines.add(index + 1);
-  });
+  for (const token of codeTokens(source)) {
+    if (token.type !== 'codeFenced') continue;
+    for (let line = token.start.line; line <= token.end.line; line++) lines.add(line);
+  }
   return lines;
 }
 
-/** Inline matches outside fenced code and code spans: [match, offset, line]. */
+/** Inline matches outside code blocks and code spans. */
 function scanText(source: string, pattern: RegExp): Array<{ match: RegExpExecArray; offset: number; line: number }> {
   const results: Array<{ match: RegExpExecArray; offset: number; line: number }> = [];
-  const fenced = fencedLines(source);
-  let offset = 0;
-  source.split('\n').forEach((text, index) => {
-    if (!fenced.has(index + 1)) {
-      const scanner = new RegExp('(`+)[\\s\\S]*?\\1|' + pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
-      for (const match of text.matchAll(scanner)) {
-        if (match[1] !== undefined) continue;
-        const inner = new RegExp(pattern.source, pattern.flags.replace('g', ''));
-        const exact = inner.exec(match[0]);
-        if (exact) results.push({ match: exact, offset: offset + (match.index ?? 0), line: index + 1 });
-      }
+  const scanner = new RegExp(pattern.source, pattern.global ? pattern.flags : pattern.flags + 'g');
+  let match = scanner.exec(source);
+  if (!match) return results;
+
+  const tokens = codeTokens(source);
+  let code = tokens.next().value;
+  // micromark omits an initial BOM when reporting offsets.
+  const bom = source.startsWith('\uFEFF') ? 1 : 0;
+  let line = 1;
+  let newline = source.indexOf('\n');
+  for (; match; match = scanner.exec(source)) {
+    const offset = match.index;
+    while (code && code.end.offset + bom <= offset) code = tokens.next().value;
+    if (code && code.start.offset + bom < offset + match[0].length) {
+      // An unfinished example in code can match brackets in the prose after it.
+      scanner.lastIndex = code.end.offset + bom;
+      continue;
     }
-    offset += text.length + 1;
-  });
+    while (newline !== -1 && newline < offset) {
+      line++;
+      newline = source.indexOf('\n', newline + 1);
+    }
+    results.push({ match, offset, line });
+  }
   return results;
 }
 
@@ -160,7 +175,7 @@ export function simplifyNestedLists(source: string): string {
   return prefix + result + source.slice(cursor);
 }
 
-const FOOTNOTE_DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/;
+const FOOTNOTE_DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]*/;
 
 /**
  * An explicit user action: turn footnotes into numbered endnotes. References
@@ -172,13 +187,15 @@ export function convertFootnotesToEndnotes(source: string): string {
   const { body } = parseFrontmatter(source);
   const prefix = source.slice(0, source.length - body.length);
   const lines = body.split('\n');
-  const fenced = fencedLines(body);
+  const definitionPrefixes = new Map(scanText(body, new RegExp(FOOTNOTE_DEFINITION.source, 'm'))
+    .filter(({ offset }) => offset === 0 || body[offset - 1] === '\n')
+    .map(({ line, match }) => [line, match]));
   const definitions = new Map<string, string>();
   const kept: string[] = [];
   for (let index = 0; index < lines.length; index++) {
-    const definition = fenced.has(index + 1) ? undefined : FOOTNOTE_DEFINITION.exec(lines[index]);
+    const definition = definitionPrefixes.get(index + 1);
     if (!definition) { kept.push(lines[index]); continue; }
-    const text = [definition[2]];
+    const text = [lines[index].slice(definition[0].length)];
     // Indented lines continue the note until a blank line or the next definition.
     while (index + 1 < lines.length && /^(?: {2,}|\t)\S/.test(lines[index + 1]) && !FOOTNOTE_DEFINITION.test(lines[index + 1])) text.push(lines[++index].trim());
     if (!definitions.has(definition[1])) definitions.set(definition[1], text.join(' ').trim());
