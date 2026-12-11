@@ -74,7 +74,7 @@ See [extension instructions](extension/README.md) and [architecture](docs/archit
 
 ## Agent skill
 
-[`skills/md2xarticle`](skills/md2xarticle/SKILL.md) (setup guide: <https://md2xarticle.com/x-article-agent-skill>) lets a coding agent take a finished Markdown file to an X draft: it checks the local images and cover, loads everything into the website through `playwright-cli` in your own Chrome, creates the draft, and reports the draft URL. It needs companion 0.1.2 with **Create drafts without this review** ticked once; until then it stops at the review for your click. Copy or symlink the directory into your agent's skills folder.
+Copy or symlink the [`skills/md2xarticle`](skills/md2xarticle/SKILL.md) directory into your agent's skills folder. The [setup guide](https://md2xarticle.com/x-article-agent-skill) shows how to prepare approved Markdown, images, and a cover, then use `playwright-cli` and the Chrome companion to create an X Article draft. Keep the companion's per-draft review enabled and confirm each draft when prompted. The agent checks the draft in X and returns its URL. Publishing is a separate manual step in X and requires explicit approval for the exact version.
 
 ## Format support
 
