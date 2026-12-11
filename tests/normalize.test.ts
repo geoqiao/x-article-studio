@@ -63,6 +63,17 @@ describe('normalization of Markdown code', () => {
     expect(wikilinkLines(source)).toEqual([3, 7]);
   });
 
+  it('maps every boundary through mixed deletions and insertions', () => {
+    const source = '<!-- gone -->\n\nFirst<br>second\n\n![[real.png]]\n\nEnd';
+    const { markdown, originalOffset } = normalizeSimpleHtml(source);
+    const offsets = Array.from({ length: markdown.length + 1 }, (_, offset) => originalOffset(offset));
+    expect(offsets.every((offset, index) => index === 0 || offset >= offsets[index - 1])).toBe(true);
+    expect(['First', 'second', 'End'].map(text => originalOffset(markdown.indexOf(text)))).toEqual(
+      ['First', 'second', 'End'].map(text => source.indexOf(text)),
+    );
+    expect(originalOffset(markdown.length)).toBe(source.length);
+  });
+
   it('finds prose matches after an unfinished example inside a code span', () => {
     expect(wikilinkLines('`[[` [[outside]]')).toEqual([1]);
     expect(normalizeSimpleHtml('`![[` ![[real.png]]').markdown).toBe('`![[` ![real](<real.png>)');

@@ -45,6 +45,63 @@ function cellText(source: string): string {
   return walk(marked.lexer(source)).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 }
 
+async function wrapCell(text: string, maxWidth: number, measure: (text: string) => number, checkpoint: () => Promise<void> | undefined): Promise<string[]> {
+  const lines: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    if (!paragraph || /[^\x20-\x7e\u3000-\u3029\u3030-\u303f\u3400-\u9fff\uff01-\uff60]/.test(paragraph)) {
+      // Shaping can shrink a prefix when a combining mark or emoji joiner is
+      // appended. Keep the first-overflow rule and code point boundaries here.
+      let line = '';
+      let characters = 0;
+      for (const char of paragraph) {
+        if (++characters % 256 === 0) { const pause = checkpoint(); if (pause) await pause; }
+        if (line && measure(line + char) > maxWidth) { lines.push(line); line = char; }
+        else line += char;
+      }
+      lines.push(line);
+      continue;
+    }
+
+    // These ranges advance monotonically in the table font. Guess by sample
+    // width, then use the last line length as the next guess and refine it.
+    const sample = paragraph.slice(0, 16);
+    let guess = Math.max(1, Math.floor(maxWidth * sample.length / (measure(sample) || 1)));
+    for (let start = 0; start < paragraph.length;) {
+      const pause = checkpoint(); if (pause) await pause;
+      const fits = (end: number) => measure(paragraph.slice(start, end)) <= maxWidth;
+      let low = start + 1; // As before, a single character always gets a line.
+      let high = Math.min(start + guess, paragraph.length);
+      if (high === low || fits(high)) {
+        low = high;
+        let step = 1;
+        while (low < paragraph.length) {
+          high = Math.min(low + step, paragraph.length);
+          if (!fits(high)) break;
+          low = high;
+          step *= 2;
+        }
+      } else {
+        let step = 1;
+        while (high > start + 1) {
+          low = Math.max(start + 1, high - step);
+          if (low === start + 1 || fits(low)) break;
+          high = low;
+          step *= 2;
+        }
+      }
+      while (high - low > 1) {
+        const middle = low + Math.floor((high - low) / 2);
+        if (fits(middle)) low = middle;
+        else high = middle;
+      }
+      lines.push(paragraph.slice(start, low));
+      guess = low - start;
+      start = low;
+    }
+  }
+  return lines;
+}
+
 export async function renderTable(headers: string[], rows: string[][], signal?: AbortSignal): Promise<Blob> {
   signal?.throwIfAborted();
   if (!headers.length || headers.length > 10 || rows.length > 150) throw new Error('For tables over 10 columns or 150 rows, choose Native tables or split the table.');
@@ -66,6 +123,14 @@ export async function renderTable(headers: string[], rows: string[][], signal?: 
   if (!ctx) throw new Error('Canvas rendering is unavailable in this browser.');
   const font = '17px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
   ctx.font = font;
+  const measured = new Map<string, number>();
+  const measure = (text: string) => {
+    const cached = measured.get(text);
+    if (cached !== undefined) return cached;
+    const width = ctx.measureText(text).width;
+    if (text.length <= 128 && measured.size < 4_096) measured.set(text, width);
+    return width;
+  };
   const cells: string[][] = [];
   const widths = headers.map(() => 125);
   for (const row of [headers, ...rows]) {
@@ -75,31 +140,24 @@ export async function renderTable(headers: string[], rows: string[][], signal?: 
       const pause = checkpoint(); if (pause) await pause;
     }
     cells.push(cellsRow);
-    for (let col = 0; col < widths.length; col++) widths[col] = Math.min(330, Math.max(widths[col], Math.min(280, ctx.measureText(cellsRow[col] || '').width) + 34));
+    for (let col = 0; col < widths.length; col++) widths[col] = Math.min(330, Math.max(widths[col], Math.min(280, measure(cellsRow[col] || '')) + 34));
     const pause = checkpoint(); if (pause) await pause;
   }
   const total = widths.reduce((a, b) => a + b, 0);
   const scaleWidth = Math.min(1, 1400 / total);
   for (let i = 0; i < widths.length; i++) widths[i] *= scaleWidth;
-  const wrap = async (text: string, width: number) => {
-    const lines: string[] = [];
-    let characters = 0;
-    for (const paragraph of text.split('\n')) {
-      let line = '';
-      for (const char of paragraph) {
-        if (++characters % 256 === 0) { const pause = checkpoint(); if (pause) await pause; }
-        if (line && ctx.measureText(line + char).width > width - 30) { lines.push(line); line = char; }
-        else line += char;
-      }
-      lines.push(line);
-    }
-    return lines;
-  };
+  const wrappedCells = widths.map(() => new Map<string, string[]>());
   const wrapped: string[][][] = [];
   for (const row of cells) {
     const wrappedRow: string[][] = [];
     for (let col = 0; col < widths.length; col++) {
-      wrappedRow.push(await wrap(row[col] || '', widths[col]));
+      const text = row[col] || '';
+      let lines = wrappedCells[col].get(text);
+      if (!lines) {
+        lines = await wrapCell(text, widths[col] - 30, measure, checkpoint);
+        wrappedCells[col].set(text, lines);
+      }
+      wrappedRow.push(lines);
       const pause = checkpoint(); if (pause) await pause;
     }
     wrapped.push(wrappedRow);

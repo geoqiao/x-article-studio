@@ -12,11 +12,13 @@ export function createPlan(source: string, tableMode: TableMode = 'native', titl
   const normalized = normalizeSimpleHtml(parsed.body);
   const body = normalized.markdown;
   const frontmatterLines = source.slice(0, source.length - parsed.body.length).split('\n').length - 1;
-  const tokens = marked.lexer(body);
+  const tokens = normalized.tokens ?? marked.lexer(body);
   const issues: Issue[] = [];
   const assets: AssetSpec[] = [];
   const counts = { images: 0, tables: 0, mermaid: 0 };
   let offset = 0;
+  let line = frontmatterLines + 1;
+  let newline = parsed.body.indexOf('\n');
   let markdown = '';
   let nativeMarkdownLength = 0;
   let h1Count = 0;
@@ -76,7 +78,11 @@ export function createPlan(source: string, tableMode: TableMode = 'native', titl
     // document by joining token.raw: keep the untouched gaps between tokens.
     const found = body.indexOf(token.raw, offset);
     const start = found < 0 ? offset : found;
-    const line = parsed.body.slice(0, normalized.originalOffset(start)).split('\n').length + frontmatterLines;
+    const originalStart = normalized.originalOffset(start);
+    while (newline !== -1 && newline < originalStart) {
+      line++;
+      newline = parsed.body.indexOf('\n', newline + 1);
+    }
     scan(token, line);
     let replacement = token.raw;
     if (token.type === 'code' && (token.lang || '').trim().split(/\s/)[0].toLowerCase() === 'mermaid') {
@@ -103,17 +109,15 @@ export function createPlan(source: string, tableMode: TableMode = 'native', titl
   const cover = fields.cover ? { source: fields.cover, line: coverLine || 1 } : undefined;
   if (options.warnWikilinks !== false) for (const line of wikilinkLines(parsed.body)) add('wikilink', 'warning', 'Obsidian [[link]] syntax reaches X as literal text. Replace it with a Markdown link or plain text, or turn this check off.', line + frontmatterLines);
   for (const line of shellPipeLines(parsed.body, 20)) add('shell-pipe', 'warning', 'X’s firewall has refused articles containing a command piped into a shell, such as curl … | sh. If draft creation fails with a firewall error, reword this line.', line + frontmatterLines);
-  const converted = markdownToContentState(markdown);
+  // Probe the converter once for the title and actual block-level image placements.
+  const placeholders = Object.fromEntries(assets.map((a, i) => [a.source, String(i + 1)]));
+  const probe = markdownToContentState(markdown, placeholders);
   const filename = documentPath.split(/[\\/]/).pop()?.replace(/\.(md|markdown|mdown)$/i, '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 2_000);
-  const title = titleOverride.trim() || fields.title?.trim() || converted.title || filename || 'Untitled article';
+  const title = titleOverride.trim() || fields.title?.trim() || probe.title || filename || 'Untitled article';
   if (title.length > 2_000 || /[\u0000-\u001f\u007f]/.test(title)) add('title-format', 'error', 'Use a single-line title of at most 2,000 characters.', 1);
   if (source.length > MAX_MARKDOWN_LENGTH) add('length', 'error', 'Split this document into articles of at most 200,000 characters.', 1);
   if (nativeMarkdownLength > 10_000) add('markdown-limit', 'error', 'Code and tables exceed this app’s 10,000-character limit. Shorten them or switch Tables to PNG images.', 1);
   if (assets.length > 40) add('asset-count', 'error', 'Split the article or remove images to stay within this app’s 40-image limit (including tables and diagrams).', 1);
-  // The downstream converter only supports block-level images. Compare against
-  // its actual entities so unusual nested constructions never disappear silently.
-  const placeholders = Object.fromEntries(assets.map((a, i) => [a.source, String(i + 1)]));
-  const probe = markdownToContentState(markdown, placeholders);
   if (!body.trim() || probe.contentState.blocks.every((b) => !b.text.trim() && b.type !== 'atomic')) add('body', 'error', 'Add body text or an image to the article.', 1);
   const resolved = new Set(probe.contentState.entity_map.flatMap((e) => e.value.type === 'MEDIA' ? e.value.data.media_items.map((m) => m.media_id) : []));
   for (const [i, asset] of assets.entries()) if (!resolved.has(String(i + 1)) && !issues.some(issue => issue.id === 'nested-image' && issue.line === asset.line)) add(`unused-${asset.id}`, 'error', `“${asset.label}” cannot be placed here. Move it into a standalone paragraph.`, asset.line);

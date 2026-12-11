@@ -9,6 +9,7 @@ import type { ArticlePlan, AssetProgress, AssetSpec, Issue, LocalAssetMap, Prepa
 
 type CachedAsset = NormalizedImage & { input: File | string; sha256: string; base64: string };
 export type AssetCache = Map<string, CachedAsset>;
+const IMAGE_CONCURRENCY = 6;
 
 export function safePreview(plan: ArticlePlan, assets: PreparedAsset[] = [], { omitAssets = false } = {}): string {
   const urls = new Map(assets.map((a) => [a.spec.source, a.url]));
@@ -44,37 +45,62 @@ export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, do
   let cover: PreparedAsset | undefined;
   let bundleCover: PreparedArticle['bundle']['cover'];
   const abort = () => { disposeAssets(cover ? [...assets, cover] : assets); throw new DOMException('Preparation cancelled.', 'AbortError'); };
-  for (const spec of coverSpec ? [...plan.assets, coverSpec] : plan.assets) {
-    if (signal.aborted) abort();
-    onProgress({ id: spec.id, state: 'preparing' });
-    const isCover = spec.kind === 'cover';
-    const cacheKey = isCover ? COVER_KEY : spec.source;
+
+  async function prepareAsset(spec: AssetSpec, cacheKey: string): Promise<{ cached: CachedAsset } | { error: unknown; reason: AssetProgress['reason'] }> {
     let reason: AssetProgress['reason'];
     try {
+      const isCover = spec.kind === 'cover';
       const file = spec.kind === 'image' || isCover ? resolveLocalFile(spec.source, files, documentPath, sources) : undefined;
       const input = spec.kind === 'mermaid' ? `mermaid:${spec.code}`
         : spec.kind === 'table' ? `table:${JSON.stringify([spec.headers, spec.rows])}`
         : file || spec.source;
-      let cached = cache.get(cacheKey);
-      if (cached?.input !== input) {
-        cache.delete(cacheKey);
-        let blob: Blob;
-        if (spec.kind === 'mermaid') blob = await renderDiagram(spec.code || '', signal);
-        else if (spec.kind === 'table') blob = await renderTable(spec.headers || [], spec.rows || [], signal);
-        else if (file) blob = file;
-        else if (/^https?:\/\//i.test(spec.source)) blob = await fetchImageFile(spec.source, signal);
-        else {
-          reason = 'missing-file';
-          throw new Error(isCover ? 'Cover file not selected. Choose the cover or match its folder.' : 'Image file not selected. Choose the file or match its folder.');
-        }
-        signal.throwIfAborted();
-        const normalized = await normalizeImage(blob, spec.label, spec.kind === 'mermaid' ? { articleDiagram: true, signal } : undefined);
-        signal.throwIfAborted();
-        cached = { ...normalized, input, sha256: await sha256(normalized.blob), base64: await toBase64(normalized.blob) };
-        if (signal.aborted) throw new DOMException('Preparation cancelled.', 'AbortError');
-        cache.set(cacheKey, cached);
+      const cached = cache.get(cacheKey);
+      if (cached?.input === input) return { cached };
+      cache.delete(cacheKey);
+      let blob: Blob;
+      if (spec.kind === 'mermaid') blob = await renderDiagram(spec.code || '', signal);
+      else if (spec.kind === 'table') blob = await renderTable(spec.headers || [], spec.rows || [], signal);
+      else if (file) blob = file;
+      else if (/^https?:\/\//i.test(spec.source)) blob = await fetchImageFile(spec.source, signal);
+      else {
+        reason = 'missing-file';
+        throw new Error(isCover ? 'Cover file not selected. Choose the cover or match its folder.' : 'Image file not selected. Choose the file or match its folder.');
       }
-      const { blob, width, height, sha256: hash, base64, note, diagram } = cached;
+      signal.throwIfAborted();
+      const normalized = await normalizeImage(blob, spec.label, spec.kind === 'mermaid' ? { articleDiagram: true, signal } : undefined);
+      signal.throwIfAborted();
+      const hash = await sha256(normalized.blob);
+      signal.throwIfAborted();
+      return { cached: { ...normalized, input, sha256: hash, base64: await toBase64(normalized.blob) } };
+    } catch (error) {
+      return { error, reason };
+    }
+  }
+
+  const specs = coverSpec ? [...plan.assets, coverSpec] : plan.assets;
+  const pending: ReturnType<typeof prepareAsset>[] = [];
+  let next = 0;
+  for (const spec of specs) {
+    if (signal.aborted) abort();
+    // Bound both active work and buffered results. Generated assets still render
+    // serially, and all byte limits and output are applied in document order.
+    while (!signal.aborted && next < specs.length && pending.length < IMAGE_CONCURRENCY) {
+      const candidate = specs[next];
+      const generated = candidate.kind === 'mermaid' || candidate.kind === 'table';
+      if (generated && pending.length) break;
+      next++;
+      onProgress({ id: candidate.id, state: 'preparing' });
+      if (signal.aborted) abort();
+      pending.push(prepareAsset(candidate, candidate.kind === 'cover' ? COVER_KEY : candidate.source));
+      if (generated) break;
+    }
+    const result = await pending.shift()!;
+    if (signal.aborted) abort();
+    const isCover = spec.kind === 'cover';
+    try {
+      if ('error' in result) throw result.error;
+      cache.set(isCover ? COVER_KEY : spec.source, result.cached);
+      const { blob, width, height, sha256: hash, base64, note, diagram } = result.cached;
       if (total + blob.size > MAX_TOTAL_BYTES) throw new Error('Images exceed 20 MiB in total. Resize or remove an image.');
       if (note) issues.push({ id: `converted-${spec.id}`, severity: 'warning', message: note, line: spec.line });
       total += blob.size;
@@ -103,7 +129,7 @@ export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, do
       issues.push(isCover
         ? { id: 'prepare-cover', severity: 'warning', message: `Cover not attached, so the draft will have none. ${message}`, line: spec.line }
         : { id: `prepare-${spec.id}`, severity: 'error', message, line: spec.line });
-      onProgress({ id: spec.id, state: 'error', message, reason });
+      onProgress({ id: spec.id, state: 'error', message, reason: 'error' in result ? result.reason : undefined });
     }
   }
   if (signal.aborted) abort();
