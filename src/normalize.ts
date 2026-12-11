@@ -171,13 +171,24 @@ export function simplifyNestedLists(source: string): string {
   source = body;
   let cursor = 0;
   let result = '';
+  let multilineCode: Array<{ start: number; end: number }> | undefined;
   for (const token of marked.lexer(source)) {
     const start = source.indexOf(token.raw, cursor);
     if (start < 0) continue;
     result += source.slice(cursor, start);
     const nested = token.type === 'list' && (token as Tokens.List).items.some(item => item.tokens.some(child => child.type === 'list'));
-    result += nested && canFlatten(token as Tokens.List) ? flatten(token as Tokens.List) + '\n' : token.raw;
-    cursor = start + token.raw.length;
+    const end = start + token.raw.length;
+    let flattenable = nested && canFlatten(token as Tokens.List);
+    if (flattenable && /[`~]/.test(token.raw)) {
+      // Flattening joins lines with spaces, which would change multiline code.
+      multilineCode ??= [...codeTokens(source)]
+        .filter(code => code.start.line !== code.end.line)
+        .map(code => ({ start: code.start.offset, end: code.end.offset }));
+      const bom = source.startsWith('\uFEFF') ? 1 : 0;
+      flattenable = !multilineCode.some(code => code.start + bom < end && code.end + bom > start);
+    }
+    result += flattenable ? flatten(token as Tokens.List) + '\n' : token.raw;
+    cursor = end;
   }
   return prefix + result + source.slice(cursor);
 }
@@ -197,14 +208,21 @@ export function convertFootnotesToEndnotes(source: string): string {
   const definitionPrefixes = new Map(scanText(body, new RegExp(FOOTNOTE_DEFINITION.source, 'm'))
     .filter(({ offset }) => offset === 0 || body[offset - 1] === '\n')
     .map(({ line, match }) => [line, match]));
+  if (!definitionPrefixes.size) return source;
+  const protectedLines = new Set<number>();
+  for (const code of codeTokens(body)) {
+    if (code.type === 'codeIndented' || code.start.line === code.end.line) continue;
+    for (let line = code.start.line; line <= code.end.line; line++) protectedLines.add(line);
+  }
   const definitions = new Map<string, string>();
   const kept: string[] = [];
   for (let index = 0; index < lines.length; index++) {
     const definition = definitionPrefixes.get(index + 1);
-    if (!definition) { kept.push(lines[index]); continue; }
+    if (!definition || protectedLines.has(index + 1)) { kept.push(lines[index]); continue; }
     const text = [lines[index].slice(definition[0].length)];
     // Indented lines continue the note until a blank line or the next definition.
-    while (index + 1 < lines.length && /^(?: {2,}|\t)\S/.test(lines[index + 1]) && !FOOTNOTE_DEFINITION.test(lines[index + 1])) text.push(lines[++index].trim());
+    while (index + 1 < lines.length && !protectedLines.has(index + 2)
+      && /^(?: {2,}|\t)\S/.test(lines[index + 1]) && !FOOTNOTE_DEFINITION.test(lines[index + 1])) text.push(lines[++index].trim());
     if (!definitions.has(definition[1])) definitions.set(definition[1], text.join(' ').trim());
     // Drop one blank line that separated this definition from the next block.
     if (kept.length && kept[kept.length - 1] === '' && lines[index + 1] === '') index++;
