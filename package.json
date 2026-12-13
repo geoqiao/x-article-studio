@@ -13,8 +13,11 @@
     "build:skill": "node scripts/build-skill.mjs",
     "build": "bun run check && bun run build:extension && bun run build:skill && vite build",
     "build:production": "ARTICLE_STUDIO_ORIGIN=https://md2xarticle.com bun run build",
-    "deploy": "wrangler deploy",
-    "deploy:www": "wrangler deploy --config wrangler.www.jsonc",
+    "cloudflare:apex": "bun run --cwd cloudflare/apex cf",
+    "cloudflare:www": "bun run --cwd cloudflare/www cf",
+    "cloudflare:build": "bun run build:production && bun run cloudflare:apex build",
+    "deploy": "bun run cloudflare:apex deploy --prebuilt",
+    "deploy:www": "bun run cloudflare:www deploy --prebuilt",
     "preview": "vite preview --host 127.0.0.1 --port 4318 --strictPort"
   },
   "dependencies": {
@@ -42,11 +45,12 @@
     "typescript": "^5.8.3",
     "vite": "^7.1.5",
     "vitest": "^3.2.4",
-    "wrangler": "4.131.2"
+    "wrangler": "4.173.1"
   },
   "trustedDependencies": ["esbuild", "workerd"],
   "packageManager": "bun@1.3.13",
   "workspaces": [
-    "."
+    ".",
+    "cloudflare/*"
   ]
 }

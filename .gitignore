@@ -10,6 +10,7 @@ article-studio-preview.html
 !.env.example
 .dev.vars*
 .wrangler/
+.cloudflare/
 .playwright-cli/
 test-results/
 .DS_Store
