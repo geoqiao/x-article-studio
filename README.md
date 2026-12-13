@@ -22,14 +22,14 @@ ln -s "$PWD/x-article-studio/skills/md2xarticle" ~/.agents/skills/md2xarticle
 
 ## Run locally
 
-Requires Node 22.12+ and pnpm 11. This project has its own dependency lockfile and workspace boundary.
+Requires Node 22.12+ and Bun 1.3.13. Bun installs dependencies and runs the project commands. The build and test tools use Node.
 
 ```sh
 git clone https://github.com/geoqiao/x-article-studio.git
 cd x-article-studio
-pnpm install --frozen-lockfile
-pnpm build:extension
-pnpm dev
+bun install --frozen-lockfile
+bun run build:extension
+bun run dev
 ```
 
 Open <http://127.0.0.1:4318>. No backend, API key, paid image generator, or relay server is needed. Rendering and saved drafts use the browser. Fonts are self-hosted.
@@ -52,7 +52,7 @@ Relative paths are valid; importing a `.md` file simply does not grant the websi
 
 ## Standalone HTML preview
 
-Run `pnpm build:html`, then open the generated `article-studio-preview.html` directly in a Chromium browser. It bundles the editor, JavaScript, CSS, fonts, Mermaid, and license notices into one file. No server or CDN is required for local editing, image preparation, rendering, or ZIP export. The example renders automatically on opening.
+Run `bun run build:html`, then open the generated `article-studio-preview.html` directly in a Chromium browser. It bundles the editor, JavaScript, CSS, fonts, Mermaid, and license notices into one file. No server or CDN is required for local editing, image preparation, rendering, or ZIP export. The example renders automatically on opening.
 
 The generated HTML is ignored by Git. Remote images still need network access and CORS permission. Browser policies determine whether drafts persist from local files; ZIP export provides a portable backup. X handoff is available through the full app and companion, not the standalone file.
 
@@ -62,7 +62,7 @@ Test-coverage notes are under **How to use**. Main browser workflows were tested
 
 Install the [Chrome companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) from the Chrome Web Store for the production website. The public listing offers version 0.1.4, updated November 26, 2026. It supports covers and the optional **Create drafts without this review** setting. Refresh the website after installation or update. The store build is limited to the production origin; local development uses the unpacked build below.
 
-Build with `pnpm build:extension`, then open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `dist-extension/`. The app also offers the generated `article-studio-bridge.zip`; extract it before loading.
+Build with `bun run build:extension`, then open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `dist-extension/`. The app also offers the generated `article-studio-bridge.zip`; extract it before loading.
 
 The companion automatically reuses or opens <https://x.com/compose/articles> after confirmation in its review page, waits for the tab to load, then continues creation using the X session. You do not need to open X beforehand. If sign-in is needed, finish it in the X tab and retry from the review. Your account still needs Articles access.
 
@@ -116,14 +116,14 @@ The [draft-flow UX audit](docs/draft-flow-2026-09-23.md) records which condition
 ## Build and deployment
 
 ```sh
-pnpm check
-pnpm test
-pnpm build
+bun run check
+bun run test
+bun run build
 ```
 
 `dist/` is the static web app. `dist-extension/` is the unpacked companion. `public/article-studio-bridge.zip` is generated before Vite copies public assets into the web build.
 
-The production app at <https://md2xarticle.com> is served by Cloudflare Workers Static Assets. Cloudflare Workers Builds deploys pushes to the private repository's `main` branch with these settings:
+The production app at <https://md2xarticle.com> is served by Cloudflare Workers Static Assets. Use these Cloudflare Workers Builds settings for the Bun-based production build:
 
 | Setting | Value |
 | --- | --- |
@@ -131,9 +131,10 @@ The production app at <https://md2xarticle.com> is served by Cloudflare Workers 
 | Repository root | `/` |
 | Production branch | `main` |
 | Non-production branch builds | Disabled |
-| Build command | `pnpm test && pnpm build:production` |
-| Deploy command | `pnpm run deploy` |
-| Build variable | `PNPM_VERSION=11.5.0` |
+| Build command | `bun install --frozen-lockfile && bun run test && bun run build:production` |
+| Deploy command | `bun run deploy` |
+| Build variable | `SKIP_DEPENDENCY_INSTALL=true` |
+| Bun version | `packageManager` in `package.json` |
 | Node version | `.node-version` |
 
 The build runs tests and TypeScript checks, creates the companion for the exact production origin, and bundles the static web app. Cloudflare's Git integration supplies deployment credentials; no credentials belong in this repository. The domain and asset directory are declared in `wrangler.jsonc`. HTML and the companion ZIP are revalidated on each request; only content-hashed assets get long-lived browser caching.
@@ -143,19 +144,19 @@ Cloudflare manages the custom domain's DNS and TLS certificate. The zone's **Alw
 For local production verification or an authenticated manual deployment:
 
 ```sh
-pnpm build:production
-pnpm run deploy --dry-run
+bun run build:production
+bun run deploy --dry-run
 # After wrangler login, when a manual deployment is needed:
-pnpm run deploy
+bun run deploy
 ```
 
-Use `pnpm run deploy` explicitly: `pnpm deploy` is pnpm's separate workspace-packaging command. The production build supplies `ARTICLE_STUDIO_ORIGIN` from the shell; `.env.example` is documentation, not an automatically loaded configuration file. Reload the unpacked extension after rebuilding and refresh the web app to use the new origin. Future Chrome Web Store package and listing updates remain separate from website deployment.
+The production build supplies `ARTICLE_STUDIO_ORIGIN` from the shell. Reload the unpacked extension after rebuilding and refresh the web app to use the new origin. Future Chrome Web Store package and listing updates remain separate from website deployment.
 
 The public app serves code and fonts; Markdown parsing, image preparation, and saved drafts stay in the browser. Opening a remote image URL still makes a request to its host. Prepared article content goes to X only from the companion: on the confirmed review action, or on **Create X draft** when automatic creation is enabled there.
 
 The homepage ships a static header with the H1 and product links in `index.html`; the editor replaces it on mount, and the crawlable guide follows below. Crawlers receive the title, workflow, links and application metadata without executing JavaScript. The 1200×630 social image has an editable SVG source in `public/og/md2xarticle.svg`.
 
-`wrangler.www.jsonc` defines a separate redirect-only Worker for `www.md2xarticle.com`. Run `pnpm run deploy:www --dry-run` to validate it and `pnpm run deploy:www` to provision/update that custom domain and its managed TLS certificate. It sends a 308 to the HTTPS apex while retaining paths and queries. The editor remains a static-assets-only Worker. This separate configuration is not deployed by the existing main-branch build command.
+`wrangler.www.jsonc` defines a separate redirect-only Worker for `www.md2xarticle.com`. Run `bun run deploy:www --dry-run` to validate it and `bun run deploy:www` to provision/update that custom domain and its managed TLS certificate. It sends a 308 to the HTTPS apex while retaining paths and queries. The editor remains a static-assets-only Worker. This separate configuration is not deployed by the existing main-branch build command.
 
 Website visit statistics use the reviewed local client in `public/telemetry.js`, injected into the three built HTML pages. It only sends on `https://md2xarticle.com`, honors DNT/GPC, preserves the existing VibeCafé visitor ID and sends only the v1 page-view payload without cookies or a referrer. This one-way request uses `no-cors`; the client never reads a response or claims server ingestion succeeded. Local previews and the companion send no VibeCafé events. See `/privacy` and the [September 19 verification and release notes](docs/seo-fixes-2026-09-19.md).
 

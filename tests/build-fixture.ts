@@ -10,14 +10,10 @@ const run = promisify(execFile);
 
 export async function runBuild(cwd: string, script: string) {
   try {
-    await run('npm', ['run', script], {
-      cwd,
-      // pnpm 11 would otherwise reinstall dependencies because the fixture moved.
-      env: { ...process.env, pnpm_config_verify_deps_before_run: '' },
-    });
+    await run('bun', ['run', script], { cwd });
   } catch (error) {
     const failure = error as Error & { stdout?: string; stderr?: string };
-    throw new Error([`npm run ${script} failed`, failure.stdout, failure.stderr].filter(Boolean).join('\n'), { cause: error });
+    throw new Error([`bun run ${script} failed`, failure.stdout, failure.stderr].filter(Boolean).join('\n'), { cause: error });
   }
 }
 
@@ -26,7 +22,7 @@ export async function withBuildFixture<T>(verify: (cwd: string) => Promise<T>): 
   const cwd = await mkdtemp(join(tmpdir(), 'article-studio-build-'));
   try {
     const inputs = [
-      'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'index.html', 'tsconfig.json', 'vite.config.ts',
+      'package.json', 'bun.lock', 'index.html', 'tsconfig.json', 'vite.config.ts',
       'scripts', 'src', 'public', 'extension', 'skills', 'tests', 'worker',
     ];
     for (const input of inputs) {
