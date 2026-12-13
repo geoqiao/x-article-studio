@@ -4,7 +4,7 @@ Status: **active** · Started: **2026-09-15**
 
 - **Web editor:** <https://md2xarticle.com>
 - **Agent skill (Claude Code, Codex & coding agents):** [`skills/md2xarticle`](skills/md2xarticle/SKILL.md) · [Setup guide](https://md2xarticle.com/x-article-agent-skill)
-- **Chrome companion:** [Chrome Web Store](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) (v0.1.2)
+- **Chrome companion:** [Chrome Web Store](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) (v0.1.4)
 - **Repository:** <https://github.com/geoqiao/x-article-studio>
 
 A local-first Markdown-to-X-Articles web app and coding-agent skill inspired by MD2X’s editing workflow and built on Kaitox’s MIT-licensed article converter. It matches local and Obsidian (`![[image]]`) images, renders Mermaid diagrams to 2× PNG, keeps **native X tables, native code blocks, and standalone X post embeds** (with optional PNG tables), uploads an optional cover image, and creates an unpublished X Article draft through a small Chromium companion.
@@ -60,7 +60,7 @@ Test-coverage notes are under **How to use**. Main browser workflows were tested
 
 ## Connect the companion
 
-Install the [Chrome companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) from the Chrome Web Store for the production website. The public listing offers version 0.1.2, updated October 15, 2026. It supports covers and the optional **Create drafts without this review** setting. Refresh the website after installation or update. The store build is limited to the production origin; local development uses the unpacked build below.
+Install the [Chrome companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) from the Chrome Web Store for the production website. The public listing offers version 0.1.4, updated November 26, 2026. It supports covers and the optional **Create drafts without this review** setting. Refresh the website after installation or update. The store build is limited to the production origin; local development uses the unpacked build below.
 
 Build with `pnpm build:extension`, then open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `dist-extension/`. The app also offers the generated `article-studio-bridge.zip`; extract it before loading.
 
