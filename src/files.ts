@@ -8,55 +8,167 @@ export const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 /** Attachment key and bundle source for a cover chosen in the app instead of frontmatter. */
 export const COVER_KEY = 'studio-cover://cover';
 
+/** File picker keys are literal filesystem paths. Decode Markdown destinations separately. */
 export function normalizePath(value: string): string {
-  let decoded: string;
-  try { decoded = decodeURIComponent(value); } catch { decoded = value; }
   const parts: string[] = [];
-  for (const part of decoded.replace(/\\/g, '/').split('/')) {
+  for (const part of value.replace(/\\/g, '/').split('/')) {
     if (!part || part === '.') continue;
-    if (part === '..') { if (!parts.length) throw new Error('Image path escapes the selected folder.'); parts.pop(); }
-    else parts.push(part);
+    if (part === '..') {
+      if (!parts.length) throw new Error('Image path escapes the selected folder.');
+      parts.pop();
+    } else parts.push(part);
   }
   return parts.join('/');
 }
 
-export function resolveLocalFile(source: string, files: LocalAssetMap, documentPath = '', imageSources: string[] = []): File | undefined {
-  // Explicit per-image replacement takes precedence, including a remote URL.
-  if (files.has(source)) return files.get(source);
-  if (/^https?:\/\//i.test(source)) return undefined;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(source)) throw new Error('Use a relative image path, an HTTPS URL, or attach a replacement file.');
-  const directory = documentPath.includes('/') ? documentPath.slice(0, documentPath.lastIndexOf('/') + 1) : '';
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const ATTACHMENT_PREFIX = 'studio-attachment:';
+
+export function imageAttachmentKey(source: string): string {
+  return ATTACHMENT_PREFIX + source;
+}
+
+export function imageAttachmentSource(key: string): string {
+  return key.startsWith(ATTACHMENT_PREFIX) ? key.slice(ATTACHMENT_PREFIX.length) : key;
+}
+
+function decodeDestination(source: string): string {
+  try { return decodeURIComponent(source); } catch { return source; }
+}
+
+function localCandidates(source: string, directory: string): string[] {
+  const path = decodeDestination(source);
+  const rootPath = normalizePathIfValid(path);
   const candidates = new Set<string>();
-  if (directory) candidates.add(normalizePath(directory + source));
-  try { candidates.add(normalizePath(source)); } catch (error) { if (!candidates.size) throw error; }
-  for (const candidate of candidates) if (files.has(candidate)) return files.get(candidate);
-  // A file picker exposes only the name; a folder picker includes the selected
-  // root, which may be above or below the root used in the Markdown path.
-  // Prefer the longest matching path suffix and never guess between equal matches.
-  let best = 0;
-  let matches: File[] = [];
-  for (const [key, file] of files) {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(key)) continue;
-    const parts = normalizePath(key).split('/').reverse();
-    for (const candidate of candidates) {
-      const expected = candidate.split('/').reverse();
-      let score = 0;
-      while (score < Math.min(parts.length, expected.length) && parts[score] === expected[score]) score++;
-      if (!score || score < best) continue;
-      if (score > best) { best = score; matches = []; }
-      matches.push(file);
+  if (directory) candidates.add(normalizePath(directory + path));
+  if (rootPath !== undefined) candidates.add(rootPath);
+  if (!candidates.size) throw new Error('Image path escapes the selected folder.');
+  return [...candidates];
+}
+
+function normalizePathIfValid(path: string): string | undefined {
+  try { return normalizePath(path); } catch { return undefined; }
+}
+
+function reversePath(path: string): string[] {
+  return path.split('/').reverse();
+}
+
+function suffixLength(actual: string[], expected: string[]): number {
+  let count = 0;
+  while (count < actual.length && actual[count] === expected[count]) count++;
+  return count;
+}
+
+/** Older drafts saved automatic matches under each Markdown source as well as the selected file path. */
+export function restoreLocalFiles(entries: [string, File][], sources: string[]): LocalAssetMap {
+  const files = new Map(entries);
+  const aliases = new Map<File, string[]>();
+  for (const source of sources) {
+    const file = files.get(source);
+    if (!file || SCHEME.test(source)) continue;
+    const keys = aliases.get(file) ?? [];
+    keys.push(source);
+    aliases.set(file, keys);
+  }
+  for (const keys of aliases.values()) {
+    // An older draft may have saved an ambiguous automatic match as two exact
+    // source aliases. Let the current resolver review the original picker paths.
+    const paths = new Set(keys.map(key => normalizePathIfValid(decodeDestination(key))));
+    if (paths.size > 1) for (const key of keys) files.delete(key);
+  }
+  for (const source of sources) {
+    const file = files.get(source);
+    if (file && !SCHEME.test(source) && decodeDestination(source) === source) {
+      files.set(imageAttachmentKey(source), file);
     }
   }
-  if (best === 1) {
-    const basename = [...candidates][0].split('/').pop();
-    const competing = new Set(imageSources.filter((path) => !/^[a-z][a-z0-9+.-]*:/i.test(path)).filter((path) => {
-      try { return normalizePath(directory + path).split('/').pop() === basename; } catch { return false; }
-    }).map((path) => normalizePath(directory + path)));
-    if (competing.size > 1) throw new Error('Several image paths use this filename. Select their parent folder or choose each image with Replace.');
+  return files;
+}
+
+/** Reuse one lookup per article or folder selection. Small selections use a direct scan. */
+export function createLocalFileResolver(files: LocalAssetMap, documentPath = '', sources: string[] = [], index = true) {
+  const directory = documentPath.slice(0, documentPath.lastIndexOf('/') + 1);
+  const references = new Map<string, string[]>();
+  const byBasename = new Map<string, string[]>();
+  for (const source of sources) {
+    if (SCHEME.test(source) || references.has(source)) continue;
+    try {
+      const paths = localCandidates(source, directory);
+      references.set(source, paths);
+      const basename = reversePath(paths[0])[0];
+      const group = byBasename.get(basename) ?? [];
+      group.push(source);
+      byBasename.set(basename, group);
+    } catch { /* Report an invalid path only when resolving that image. */ }
   }
-  const unique = [...new Set(matches)];
-  if (unique.length > 1) throw new Error('More than one selected file matches this path. Attach the correct image using Replace.');
-  return unique[0];
+
+  type Entry = { file: File; parts: string[] };
+  let entries: Entry[] | undefined;
+  let buckets: Map<string, Entry[]> | undefined;
+  function selectedEntries(basename: string): Entry[] {
+    if (!entries) {
+      entries = [];
+      if (index && files.size >= 64) buckets = new Map();
+      for (const [path, file] of files) {
+        if (SCHEME.test(path)) continue;
+        const parts = reversePath(normalizePath(path));
+        const entry = { file, parts };
+        entries.push(entry);
+        if (buckets) {
+          const bucket = buckets.get(parts[0]) ?? [];
+          bucket.push(entry);
+          buckets.set(parts[0], bucket);
+        }
+      }
+    }
+    return buckets?.get(basename) ?? entries;
+  }
+
+  function explicitFile(source: string) {
+    return files.get(imageAttachmentKey(source)) ?? (SCHEME.test(source) ? files.get(source) : undefined);
+  }
+
+  return (source: string): File | undefined => {
+    const explicit = explicitFile(source);
+    if (explicit) return explicit;
+    if (/^https?:\/\//i.test(source)) return undefined;
+    if (SCHEME.test(source)) throw new Error('Use a relative image path, an HTTPS URL, or attach a replacement file.');
+    const candidates = references.get(source) ?? localCandidates(source, directory);
+    const exact = files.get(candidates[0]);
+    if (exact) return exact;
+
+    const expected = candidates.map(reversePath);
+    const basename = expected[0][0];
+    let best = 0;
+    let matches: Entry[] = [];
+    const rootFile = candidates.length > 1 ? files.get(candidates[1]) : undefined;
+    if (rootFile) {
+      best = expected[1].length;
+      matches = [{ file: rootFile, parts: expected[1] }];
+    } else {
+      for (const entry of selectedEntries(basename)) {
+        const score = Math.max(...expected.map(parts => suffixLength(entry.parts, parts)));
+        if (!score || score < best) continue;
+        if (score > best) { best = score; matches = []; }
+        matches.push(entry);
+      }
+    }
+    const unique = new Set(matches.map(entry => entry.file));
+    if (unique.size > 1) throw new Error('More than one selected file matches this path. Attach the correct image using Replace.');
+    if (!matches.length) return undefined;
+
+    for (const other of byBasename.get(basename) ?? []) {
+      const otherPaths = references.get(other)!;
+      if (other === source || otherPaths[0] === candidates[0]) continue;
+      const otherExact = explicitFile(other) ?? otherPaths.map(path => files.get(path)).find(Boolean);
+      if (otherExact ? unique.has(otherExact) : matches.some(({ parts }) =>
+        otherPaths.some(path => suffixLength(parts, reversePath(path)) >= best))) {
+        throw new Error('Several image paths match this selected file. Select their parent folder or choose each image with Replace.');
+      }
+    }
+    return matches[0].file;
+  };
 }
 
 export function allowedRemoteUrl(source: string): URL {
