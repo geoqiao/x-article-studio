@@ -1,0 +1,38 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - run: bun run build:store
+      - run: bun run build:html
+      - name: Preflight the apex Worker
+        run: |
+          bun run cloudflare:build
+          bun run deploy --dry-run
+          bun run cloudflare:apex deploy --dry-run
+          diff -qr dist cloudflare/apex/.cloudflare/output/v1/workers/default/assets
+      - name: Preflight the www Worker
+        run: |
+          bun run cloudflare:www build
+          bun run deploy:www --dry-run
+          bun run cloudflare:www deploy --dry-run

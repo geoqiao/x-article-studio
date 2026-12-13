@@ -123,40 +123,47 @@ bun run build
 
 `dist/` is the static web app. `dist-extension/` is the unpacked companion. `public/article-studio-bridge.zip` is generated before Vite copies public assets into the web build.
 
-The production app at <https://md2xarticle.com> is served by Cloudflare Workers Static Assets. Use these Cloudflare Workers Builds settings for the Bun-based production build:
+The production app at <https://md2xarticle.com> uses Cloudflare Workers Static Assets. Cloudflare CLI `cf@1.1.0` runs under Node `22.23.2`, and Bun `1.3.13` installs the workspace dependencies. The two Workers have separate project directories so `cf` can package them independently. Wrangler is installed as the bundler used by `cf`.
 
-| Setting | Value |
-| --- | --- |
-| Worker name | `md2xarticle` |
-| Repository root | `/` |
-| Production branch | `main` |
-| Non-production branch builds | Disabled |
-| Build command | `bun install --frozen-lockfile && bun run test && bun run build:production` |
-| Deploy command | `bun run deploy` |
-| Build variable | `SKIP_DEPENDENCY_INSTALL=true` |
-| Bun version | `packageManager` in `package.json` |
-| Node version | `.node-version` |
+- [`cloudflare/apex/cloudflare.config.ts`](cloudflare/apex/cloudflare.config.ts) defines `md2xarticle` and its custom domain. [`cloudflare/apex/wrangler.config.ts`](cloudflare/apex/wrangler.config.ts) points the bundler to `dist/`. `bun run cloudflare:build` runs the full website and companion build before packaging the assets with `cf build`.
+- [`cloudflare/www/cloudflare.config.ts`](cloudflare/www/cloudflare.config.ts) defines `md2xarticle-www` and its custom domain. This Worker redirects to the HTTPS apex with 301 and preserves the path and query string.
 
-The build runs tests and TypeScript checks, creates the companion for the exact production origin, and bundles the static web app. Cloudflare's Git integration supplies deployment credentials; no credentials belong in this repository. The domain and asset directory are declared in `wrangler.jsonc`. HTML and the companion ZIP are revalidated on each request; only content-hashed assets get long-lived browser caching.
-
-Cloudflare manages the custom domain's DNS and TLS certificate. The zone's **Always Use HTTPS** setting is enabled, redirecting HTTP requests while preserving paths and query strings. This zone setting is managed separately from Wrangler. Monitor deployments and build logs in the Cloudflare dashboard for the `md2xarticle` Worker.
-
-For local production verification or an authenticated manual deployment:
+Run the preflight from the repository root. GitHub Actions also runs these checks on pull requests.
 
 ```sh
-bun run build:production
+bun install --frozen-lockfile
+bun run test
+bun run cloudflare:build
 bun run deploy --dry-run
-# After wrangler login, when a manual deployment is needed:
-bun run deploy
+bun run cloudflare:apex deploy --dry-run
+bun run cloudflare:www build
+bun run deploy:www --dry-run
+bun run cloudflare:www deploy --dry-run
 ```
+
+Use the following settings when switching the existing apex Worker to the new deployment entry point. The `www` Worker has its own deployment and can use the same shared settings if connected to Git.
+
+| Workers Builds setting | Value |
+| --- | --- |
+| Repository and root directory | `geoqiao/x-article-studio`, `/` |
+| Production branch | `main` |
+| Non-production branch builds | Disabled |
+| Include paths | `*` |
+| Build variables | `NODE_VERSION=22.23.2`, `BUN_VERSION=1.3.13`, `SKIP_DEPENDENCY_INSTALL=true` |
+| Apex build command | `node -v && bun -v && bun install --frozen-lockfile && bun run test && bun run cloudflare:build` |
+| Apex deploy command | `test "$WORKERS_CI" = 1 && test "$WORKERS_CI_BRANCH" = main && test "$(git rev-parse HEAD)" = "$WORKERS_CI_COMMIT_SHA" && bun run deploy` |
+| `www` build command, if connected to Git | `node -v && bun -v && bun install --frozen-lockfile && bun run cloudflare:www build` |
+| `www` deploy command, if connected to Git | `test "$WORKERS_CI" = 1 && test "$WORKERS_CI_BRANCH" = main && test "$(git rev-parse HEAD)" = "$WORKERS_CI_COMMIT_SHA" && bun run deploy:www` |
+
+The deploy scripts publish the prebuilt output for their respective Worker. For an approved manual deployment, authenticate with `cf login` using the matching project script, build the target, and run its deploy script without `--dry-run`. Cloudflare's Git integration supplies credentials for Workers Builds.
+
+Cloudflare manages DNS and TLS for both custom domains. The zone's **Always Use HTTPS** setting redirects HTTP requests while preserving paths and query strings. HTML and the companion ZIP are revalidated on each request. Content-hashed assets get long-lived browser caching.
 
 The production build supplies `ARTICLE_STUDIO_ORIGIN` from the shell. Reload the unpacked extension after rebuilding and refresh the web app to use the new origin. Future Chrome Web Store package and listing updates remain separate from website deployment.
 
 The public app serves code and fonts; Markdown parsing, image preparation, and saved drafts stay in the browser. Opening a remote image URL still makes a request to its host. Prepared article content goes to X only from the companion: on the confirmed review action, or on **Create X draft** when automatic creation is enabled there.
 
 The homepage ships a static header with the H1 and product links in `index.html`; the editor replaces it on mount, and the crawlable guide follows below. Crawlers receive the title, workflow, links and application metadata without executing JavaScript. The 1200×630 social image has an editable SVG source in `public/og/md2xarticle.svg`.
-
-`wrangler.www.jsonc` defines a separate redirect-only Worker for `www.md2xarticle.com`. Run `bun run deploy:www --dry-run` to validate it and `bun run deploy:www` to provision/update that custom domain and its managed TLS certificate. It sends a 308 to the HTTPS apex while retaining paths and queries. The editor remains a static-assets-only Worker. This separate configuration is not deployed by the existing main-branch build command.
 
 Website visit statistics use the reviewed local client in `public/telemetry.js`, injected into the three built HTML pages. It only sends on `https://md2xarticle.com`, honors DNT/GPC, preserves the existing VibeCafé visitor ID and sends only the v1 page-view payload without cookies or a referrer. This one-way request uses `no-cors`; the client never reads a response or claims server ingestion succeeded. Local previews and the companion send no VibeCafé events. See `/privacy` and the [September 19 verification and release notes](docs/seo-fixes-2026-09-19.md).
 

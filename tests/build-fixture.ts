@@ -23,7 +23,7 @@ export async function withBuildFixture<T>(verify: (cwd: string) => Promise<T>): 
   try {
     const inputs = [
       'package.json', 'bun.lock', 'index.html', 'tsconfig.json', 'vite.config.ts',
-      'scripts', 'src', 'public', 'extension', 'skills', 'tests', 'worker',
+      'scripts', 'src', 'public', 'extension', 'skills', 'tests',
     ];
     for (const input of inputs) {
       await cp(join(projectRoot, input), join(cwd, input), {
@@ -33,6 +33,8 @@ export async function withBuildFixture<T>(verify: (cwd: string) => Promise<T>): 
       });
     }
     await symlink(join(projectRoot, 'node_modules'), join(cwd, 'node_modules'), 'junction');
+    // Type checking follows the route tests' imports into the Cloudflare workspaces.
+    await symlink(join(projectRoot, 'cloudflare'), join(cwd, 'cloudflare'), 'junction');
     return await verify(cwd);
   } finally {
     await rm(cwd, { recursive: true, force: true });

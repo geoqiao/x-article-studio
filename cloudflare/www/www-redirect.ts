@@ -5,6 +5,6 @@ export default {
     url.protocol = 'https:';
     url.host = 'md2xarticle.com';
     url.port = '';
-    return Response.redirect(url.toString(), 308);
+    return Response.redirect(url.toString(), 301);
   },
 };

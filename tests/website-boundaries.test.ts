@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import redirect from '../worker/www-redirect';
+import redirect from '../cloudflare/www/www-redirect';
 
 const telemetry = readFileSync(new URL('../public/telemetry.js', import.meta.url), 'utf8');
 
@@ -72,7 +72,7 @@ describe('www canonical redirect', () => {
     ['https://www.md2xarticle.com//example.com/path', 'https://md2xarticle.com//example.com/path'],
   ])('preserves the path and query with a fixed HTTPS destination', (source, destination) => {
     const response = redirect.fetch(new Request(source));
-    expect(response.status).toBe(308);
+    expect(response.status).toBe(301);
     expect(response.headers.get('location')).toBe(destination);
   });
 });
