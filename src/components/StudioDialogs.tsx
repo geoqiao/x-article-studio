@@ -22,6 +22,7 @@ export type Modal =
   | "connect"
   | "new"
   | "example"
+  | "table-example"
   | "copy"
   | null;
 
@@ -58,7 +59,7 @@ type Props = {
   onCheckConnection: () => void;
   onUpdateSettings: (settings: Settings) => void;
   onSaveMarkdown: () => void;
-  onReplaceDocument: (example: boolean) => void;
+  onReplaceDocument: (kind: "new" | "example" | "table-example") => void;
   onImportDropped: (files: FileList) => void;
   onPickImages: () => void;
   onMatchFolder: () => void;
@@ -86,6 +87,8 @@ function dialogHeading(modal: Modal, manualCopy: ManualCopy | null): string {
       return "Start a new article?";
     case "example":
       return "Load the example?";
+    case "table-example":
+      return "Load the table example?";
     case "copy":
       return manualCopy?.kind === "body" ? "Copy formatted body" : "Copy title";
     default:
@@ -439,7 +442,7 @@ export function StudioDialogs({
             </>
           )}
 
-          {(modal === "new" || modal === "example") && (
+          {(modal === "new" || modal === "example" || modal === "table-example") && (
             <>
               <p className="dialog-lead">
                 This replaces the article and images saved in this browser.
@@ -457,7 +460,7 @@ export function StudioDialogs({
                 <button
                   type="button"
                   className="button-primary"
-                  onClick={() => onReplaceDocument(modal === "example")}
+                  onClick={() => onReplaceDocument(modal)}
                 >
                   {modal === "new" ? "Start new article" : "Load example"}
                 </button>

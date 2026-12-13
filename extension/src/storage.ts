@@ -143,14 +143,3 @@ export async function putSettings(settings: CompanionSettings): Promise<void> {
     transaction.onabort = () => reject(transaction.error ?? new Error('Companion settings write was aborted.'));
   });
 }
-
-export async function deleteAllJobs(): Promise<void> {
-  const database = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction(JOB_STORE, 'readwrite');
-    transaction.objectStore(JOB_STORE).clear();
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('Unable to clear extension storage.'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('Extension storage clear was aborted.'));
-  });
-}

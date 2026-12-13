@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -9,6 +9,34 @@ import { expect, it } from 'vitest';
 
 const run = promisify(execFile);
 const prepare = fileURLToPath(new URL('../skills/md2xarticle/scripts/prepare.mjs', import.meta.url));
+
+it('refuses to stage distinct paths that resolve to the same fallback file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'article-skill-paths-'));
+  try {
+    const article = join(root, 'article.md');
+    await mkdir(join(root, 'one/shared'), { recursive: true });
+    await writeFile(join(root, 'one/shared/photo.png'), 'first');
+    await writeFile(article, '![First](one/shared/photo.png)\n\n![Second](two/shared/photo.png)');
+    await expect(run(process.execPath, [prepare, article], { env: { ...process.env, TMPDIR: root } }))
+      .rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('Several image paths match') });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('resolves percent-encoded Markdown destinations once on disk', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'article-skill-percent-'));
+  try {
+    const article = join(root, 'article.md');
+    await writeFile(join(root, 'chart%20one.png'), 'literal percent');
+    await writeFile(join(root, 'chart one.png'), 'literal space');
+    await writeFile(article, '![Percent](chart%2520one.png)\n\n![Space](chart%20one.png)');
+    const { stdout } = await run(process.execPath, [prepare, article], { env: { ...process.env, TMPDIR: root } });
+    expect(JSON.parse(stdout).images.map((path: string) => basename(path))).toEqual(['chart%20one.png', 'chart one.png']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it('prepares skill downloads and embedded uploads in article order', async () => {
   const root = await mkdtemp(join(tmpdir(), 'article-skill-test-'));

@@ -1,3 +1,12 @@
+export const TABLE_EXAMPLE = [
+  '# Table example',
+  '',
+  '| Plan    | Price | Includes          |',
+  '| ------- | ----: | ----------------- |',
+  '| Starter |   $0  | 3 projects        |',
+  '| Pro     |  $12  | Unlimited, export |',
+].join('\n');
+
 export const SAMPLE = [
   '# A calmer way to publish',
   '',

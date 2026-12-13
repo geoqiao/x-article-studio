@@ -95,22 +95,38 @@ function listImages(directory, depth = 6, out = []) {
 }
 let searchable;
 const searchImages = () => searchable ??= [...new Set([...listImages(articleDirectory, 4), ...(imagesDirectory ? listImages(imagesDirectory) : [])])];
+const bodyPaths = new Map();
 
 /** A referenced image on disk: exact path first, then a unique match by path suffix or file name. */
 function locate(reference, role) {
-  const decoded = decode(reference.replace(/^<|>$/g, ''));
-  if (decoded.startsWith('file://')) return fileURLToPath(decoded);
+  const source = reference.replace(/^<|>$/g, '');
+  if (source.startsWith('file://')) return fileURLToPath(source);
+  let decoded;
+  try { decoded = decodeURIComponent(source); } catch { decoded = source; }
   const direct = isAbsolute(decoded) ? decoded : resolve(articleDirectory, decoded);
-  if (existsSync(direct)) return direct;
-  const wanted = decoded.replace(/\\/g, '/').replace(/^(\.\.?\/)+/, '').split('/').filter(Boolean);
-  const suffix = sep + wanted.join(sep);
-  let matches = searchImages().filter((path) => path.endsWith(suffix));
-  if (!matches.length) matches = searchImages().filter((path) => basename(path) === wanted.at(-1));
-  if (matches.length === 1) return matches[0];
-  problems.push(matches.length
-    ? `${role} name matches several files; use a more specific path: ${reference} → ${matches.join(', ')}`
-    : `${role} not found: ${reference}${imagesDirectory ? '' : ' (pass --images <folder> to search an attachments folder)'}`);
-  return undefined;
+  let path = direct;
+  if (!existsSync(direct)) {
+    const wanted = decoded.replace(/\\/g, '/').replace(/^(\.\.?\/)+/, '').split('/').filter(Boolean);
+    const suffix = sep + wanted.join(sep);
+    let matches = searchImages().filter((path) => path.endsWith(suffix));
+    if (!matches.length) matches = searchImages().filter((path) => basename(path) === wanted.at(-1));
+    if (matches.length !== 1) {
+      problems.push(matches.length
+        ? `${role} name matches several files; use a more specific path: ${reference} → ${matches.join(', ')}`
+        : `${role} not found: ${reference}${imagesDirectory ? '' : ' (pass --images <folder> to search an attachments folder)'}`);
+      return undefined;
+    }
+    [path] = matches;
+  }
+  if (role === 'Image') {
+    const other = bodyPaths.get(path);
+    if (other && other.direct !== direct) {
+      problems.push(`Several image paths match ${path}; choose the correct files: ${other.reference}, ${reference}`);
+      return undefined;
+    }
+    bodyPaths.set(path, { direct, reference });
+  }
+  return path;
 }
 
 const files = new Map(); // absolute path → size

@@ -1,4 +1,5 @@
 import { safeFileStem } from './plan';
+import { imageAttachmentKey, imageAttachmentSource } from './files';
 import type { SavedDraft } from './storage';
 import type { Issue, LocalAssetMap } from './types';
 
@@ -9,7 +10,9 @@ export async function exportDraftBackup(draft: Omit<SavedDraft, 'files'>, files:
   zip.file('source.md', draft.markdown);
   const stored = new Map<File, string>();
   const mappings: [string, string][] = [];
-  for (const [source, file] of files) {
+  for (const [key, file] of files) {
+    const source = imageAttachmentSource(key);
+    if (key === source && files.has(imageAttachmentKey(source))) continue;
     let path = stored.get(file);
     if (!path) {
       path = `attachments/${stored.size + 1}-${safeFileStem(file.name)}`;

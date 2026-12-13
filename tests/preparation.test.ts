@@ -2,10 +2,10 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import JSZip from 'jszip';
 import { createPlan } from '../src/plan';
 import { exportDraftBackup } from '../src/backup';
-import { disposeAssets, exportArticle, prepareArticle, type AssetCache } from '../src/prepare';
+import { disposeArticle, disposeAssets, exportArticle, prepareArticle, type AssetCache } from '../src/prepare';
 import { renderDiagram } from '../src/render';
 import type { AssetProgress } from '../src/types';
-import { MAX_IMAGE_BYTES } from '../src/files';
+import { imageAttachmentKey, MAX_IMAGE_BYTES } from '../src/files';
 
 vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
 vi.mock('../src/render', () => ({ renderDiagram: vi.fn(), renderTable: vi.fn() }));
@@ -33,6 +33,48 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('asset preparation and source backups', () => {
+  it.each([
+    String.raw`Chart \[draft\]`,
+    String.raw`Chart closing \] bracket`,
+    'Chart [nested] and `x]y`',
+  ])('round-trips an archive with image caption %s', async caption => {
+    const file = new File([png], 'original.png', { type: 'image/png' });
+    const secondFile = new File([png, Uint8Array.of(2)], 'other.png', { type: 'image/png' });
+    const fence = '~~~markdown\n' + `![${caption}](original.png "Image title")` + '\n~~~';
+    const inlineCode = '`![Literal](original.png)`';
+    const image = `![${caption}](original.png "Image title")`;
+    const markdown = ['Before ' + inlineCode, image, fence, '![Second][photo]', '[photo]: other.png "Second title"', 'After'].join('\n\n');
+    const prepare = (source: string, files: Map<string, File>, path: string) =>
+      prepareArticle(createPlan(source, 'native', '', path), files, path, () => {}, new AbortController().signal);
+    const original = await prepare(markdown, new Map([[file.name, file], [secondFile.name, secondFile]]), 'post.md');
+    try {
+      expect(original.plan.counts.images).toBe(2);
+      expect(original.issues.filter(issue => issue.severity === 'error')).toEqual([]);
+      const zip = await JSZip.loadAsync(await (await exportArticle(original)).arrayBuffer());
+      const entry = zip.file(/\.md$/)[0];
+      const archiveFiles = new Map<string, File>();
+      for (const asset of zip.file(/^assets\//)) {
+        archiveFiles.set('selected/' + asset.name, new File(
+          [await asset.async('arraybuffer')], asset.name.split('/').at(-1)!, { type: 'image/png' },
+        ));
+      }
+      const reopened = await prepare(await entry.async('string'), archiveFiles, 'selected/' + entry.name);
+      try {
+        expect(reopened.issues.filter(issue => issue.severity === 'error')).toEqual([]);
+        expect(reopened.plan.counts).toEqual(original.plan.counts);
+        expect(reopened.plan.assets.map(asset => [asset.id, asset.label, asset.line - 4]))
+          .toEqual(original.plan.assets.map(asset => [asset.id, asset.label, asset.line]));
+        expect(reopened.assets.map(asset => asset.sha256)).toEqual(original.assets.map(asset => asset.sha256));
+        const stablePreview = (article: typeof original) => article.assets.reduce(
+          (html, asset) => html.replaceAll(asset.url, asset.spec.id), article.previewHtml,
+        );
+        expect(stablePreview(reopened)).toBe(stablePreview(original));
+        expect(reopened.plan.markdown).toBe(markdown.replace(image, `![${caption}](<assets/${original.assets[0].fileName}> "Image title")`)
+          .replace('![Second][photo]', `![Second](<assets/${original.assets[1].fileName}> "Second title")`).replace(/^/, '\n'));
+      } finally { disposeArticle(reopened); }
+    } finally { disposeArticle(original); }
+  });
+
   it('pads the reported tall diagram and keeps preview, bundle and ZIP bytes identical', async () => {
     const { canvas, context } = mockCanvas();
     const tall = { width: 1600, height: 3439, close: vi.fn() };
@@ -205,14 +247,44 @@ describe('asset preparation and source backups', () => {
     const file = new File([png], 'chosen.png');
     const markdown = '## No H1\n\n![A](missing/original.png)\n\n- Parent\n  - Child\n';
     const draft = { markdown, title: 'Override', documentPath: 'notes/example.md', tableMode: 'native' as const };
-    const blob = await exportDraftBackup(draft, new Map([['missing/original.png', file], ['chosen.png', file]]), createPlan(markdown).issues);
+    const blob = await exportDraftBackup(draft, new Map([
+      ['missing/original.png', new File(['unchosen'], 'original.png')],
+      [imageAttachmentKey('missing/original.png'), file], ['chosen.png', file],
+    ]), createPlan(markdown).issues);
     const zip = await JSZip.loadAsync(await blob.arrayBuffer());
     expect(await zip.file('source.md')!.async('string')).toBe(markdown);
     const manifest = JSON.parse(await zip.file('draft-backup.json')!.async('string'));
     expect(manifest.title).toBe('Override');
+    expect(manifest.files.map(([source]: [string, string]) => source)).toEqual(['missing/original.png', 'chosen.png']);
     expect(manifest.files[0][1]).toBe(manifest.files[1][1]);
     expect(await zip.file(manifest.files[0][1])!.async('uint8array')).toEqual(png);
     expect(manifest.issues.some((i: { id: string }) => i.id === 'nested-list')).toBe(true);
     expect(zip.file('article-studio.json')).toBeNull();
+  });
+
+  it('preserves the full prepared result for a 40-image article with or without a large directory', async () => {
+    const sources = Array.from({ length: 40 }, (_, i) => `assets/set/image-${i}.png`);
+    const markdown = '# Gallery\n\n' + sources.map((source, i) => `![Image ${i}](${source})`).join('\n\n');
+    const plan = createPlan(markdown, 'native', '', 'post.md');
+    const small = new Map(sources.slice(0, 39).map((source, i) =>
+      ['selected/' + source, new File([png, Uint8Array.of(i)], `image-${i}.png`, { type: 'image/png' })]));
+    small.set(sources[0], new File([png, Uint8Array.of(40)], 'image-0.png', { type: 'image/png' }));
+    small.set('other/' + sources[38], new File([png, Uint8Array.of(41)], 'image-38.png', { type: 'image/png' }));
+    const large = new Map(small);
+    for (let i = 0; large.size < 2_000; i++) large.set(`selected/noise-${i}.png`, new File([png], `noise-${i}.png`));
+    const prepare = (files: Map<string, File>) => prepareArticle(plan, files, 'post.md', () => {}, new AbortController().signal);
+    const a = await prepare(small);
+    const b = await prepare(large);
+    try {
+      expect(a.assets).toHaveLength(38);
+      expect(a.issues.map(issue => issue.id)).toEqual(['prepare-image-39', 'prepare-image-40']);
+      const stable = (article: typeof a) => {
+        const { jobId, createdAt, ...bundle } = article.bundle;
+        const previewHtml = article.assets.reduce((html, asset) => html.replaceAll(asset.url, asset.spec.id), article.previewHtml);
+        const assets = article.assets.map(({ url, ...asset }) => asset);
+        return { plan: article.plan, issues: article.issues, bundle, previewHtml, assets };
+      };
+      expect(stable(b)).toEqual(stable(a));
+    } finally { disposeArticle(a); disposeArticle(b); }
   });
 });

@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import { renderPreviewHtml } from '@kaitox/x-article';
-import { COVER_KEY, fetchImageFile, MAX_TOTAL_BYTES, resolveLocalFile, sha256, toBase64 } from './files';
+import { COVER_KEY, createLocalFileResolver, fetchImageFile, MAX_TOTAL_BYTES, sha256, toBase64 } from './files';
 import { normalizeImage, type NormalizedImage } from './images';
 import { renderDiagram, renderTable } from './render';
 import { safeFileStem } from './plan';
@@ -35,10 +35,12 @@ export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, do
   const issues: Issue[] = [...plan.issues];
   const assets: PreparedAsset[] = [];
   const bundleAssets: PreparedArticle['bundle']['assets'] = [];
-  const sources = plan.assets.filter(asset => asset.kind === 'image').map(asset => asset.source);
   // A cover chosen in the app takes precedence over the frontmatter path.
   const coverSource = files.has(COVER_KEY) ? COVER_KEY : plan.cover?.source;
   const coverSpec: AssetSpec | undefined = coverSource ? { id: 'cover', source: coverSource, label: 'Cover', kind: 'cover', line: plan.cover?.line ?? 1 } : undefined;
+  const sources = plan.assets.filter(asset => asset.kind === 'image').map(asset => asset.source);
+  if (coverSource) sources.push(coverSource);
+  const resolveLocalFile = createLocalFileResolver(files, documentPath, sources);
   for (const key of cache.keys()) if (key !== COVER_KEY && !plan.assets.some(asset => asset.source === key)) cache.delete(key);
   if (!coverSpec) cache.delete(COVER_KEY);
   let total = 0;
@@ -50,7 +52,7 @@ export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, do
     let reason: AssetProgress['reason'];
     try {
       const isCover = spec.kind === 'cover';
-      const file = spec.kind === 'image' || isCover ? resolveLocalFile(spec.source, files, documentPath, sources) : undefined;
+      const file = spec.kind === 'image' || isCover ? resolveLocalFile(spec.source) : undefined;
       const input = spec.kind === 'mermaid' ? `mermaid:${spec.code}`
         : spec.kind === 'table' ? `table:${JSON.stringify([spec.headers, spec.rows])}`
         : file || spec.source;

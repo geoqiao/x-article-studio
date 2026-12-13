@@ -1,12 +1,12 @@
 import { marked, type Token, type Tokens } from 'marked';
 import { markdownToContentState, parseFrontmatter } from '@kaitox/x-article';
 import type { ArticlePlan, AssetSpec, Issue, PlanOptions, TableMode } from './types';
-import { normalizeSimpleHtml, wikilinkLines } from './normalize';
+import { footnoteLines, normalizeLineEndings, normalizeSimpleHtml, wikilinkLines } from './normalize';
 
 export const MAX_MARKDOWN_LENGTH = 200_000;
 
 export function createPlan(source: string, tableMode: TableMode = 'native', titleOverride = '', documentPath = '', options: PlanOptions = {}): ArticlePlan {
-  source = source.replace(/\r\n?/g, '\n');
+  source = normalizeLineEndings(source);
   const parsed = parseFrontmatter(source);
   const { fields } = parsed;
   const normalized = normalizeSimpleHtml(parsed.body);
@@ -68,7 +68,6 @@ export function createPlan(source: string, tableMode: TableMode = 'native', titl
       for (const cell of [...table.header, ...table.rows.flat()]) for (const child of cell.tokens) scan(child, line, [...context, 'table']);
       return;
     }
-    if ((token.type === 'text' || token.type === 'link') && /\[\^[^\]]+\]/.test(token.raw)) add('footnote', 'error', 'Footnotes need to be rewritten as ordinary links or endnotes.', line);
     if (token.type === 'text' && /\$\$|\\\(|\\\[/.test(token.raw)) add('math', 'warning', 'Formulas stay as plain text. Use an image if you need rendered notation.', line);
     if ('tokens' in token && Array.isArray(token.tokens)) for (const child of token.tokens) scan(child, line, [...context, token.type]);
   };
@@ -108,6 +107,7 @@ export function createPlan(source: string, tableMode: TableMode = 'native', titl
   const coverLine = fields.cover ? source.split('\n').slice(0, frontmatterLines).findIndex((text) => /^cover\s*:/.test(text)) + 1 : 0;
   const cover = fields.cover ? { source: fields.cover, line: coverLine || 1 } : undefined;
   if (options.warnWikilinks !== false) for (const line of wikilinkLines(parsed.body)) add('wikilink', 'warning', 'Obsidian [[link]] syntax reaches X as literal text. Replace it with a Markdown link or plain text, or turn this check off.', line + frontmatterLines);
+  for (const line of footnoteLines(parsed.body)) add('footnote', 'error', 'Footnotes need to be rewritten as ordinary links or endnotes.', line + frontmatterLines);
   for (const line of shellPipeLines(parsed.body, 20)) add('shell-pipe', 'warning', 'X’s firewall has refused articles containing a command piped into a shell, such as curl … | sh. If draft creation fails with a firewall error, reword this line.', line + frontmatterLines);
   // Probe the converter once for the title and actual block-level image placements.
   const placeholders = Object.fromEntries(assets.map((a, i) => [a.source, String(i + 1)]));

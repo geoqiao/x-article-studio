@@ -6,16 +6,38 @@ import { gfmTable } from 'micromark-extension-gfm-table';
 type Edit = { start: number; end: number; text: string };
 const IMAGE_EXTENSION = /\.(?:png|jpe?g|webp|gif|svg)$/i;
 
-function* codeTokens(source: string) {
+function* markupTokens(source: string) {
   // Use source positions so container prefixes and multiline spans keep their
   // original offsets. Parse GFM table cells separately, as in the article lexer.
   const parser = parse({ extensions: [gfmTable()] });
   const events = postprocess(parser.document().write(preprocess()(source, undefined, true)));
   for (const [event, token] of events) {
-    if (event === 'enter' && (token.type === 'codeFenced' || token.type === 'codeIndented' || token.type === 'codeText')) {
-      yield token;
-    }
+    if (event === 'enter') yield token;
   }
+}
+
+function* codeTokens(source: string) {
+  for (const token of markupTokens(source)) {
+    if (['codeFenced', 'codeIndented', 'codeText'].includes(token.type)) yield token;
+  }
+}
+
+export function normalizeLineEndings(source: string): string {
+  return source.replace(/\r\n?/g, '\n');
+}
+
+function originalOffsets(source: string) {
+  const folded = [...source.matchAll(/\r\n/g)].map((match, index) => match.index - index);
+  return (offset: number) => {
+    let low = 0;
+    let high = folded.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (folded[mid] < offset) low = mid + 1;
+      else high = mid;
+    }
+    return offset + low;
+  };
 }
 
 /** Lines of a document that are inside a fenced code block (1-based, ascending). */
@@ -29,18 +51,19 @@ export function fencedLines(source: string): Set<number> {
 }
 
 /** Inline matches outside code blocks and code spans. */
-function scanText(source: string, pattern: RegExp): Array<{ match: RegExpExecArray; offset: number; line: number }> {
+function scanText(source: string, pattern: RegExp, protectedTokens = codeTokens): Array<{ match: RegExpExecArray; offset: number; line: number }> {
   const results: Array<{ match: RegExpExecArray; offset: number; line: number }> = [];
   const scanner = new RegExp(pattern.source, pattern.global ? pattern.flags : pattern.flags + 'g');
   let match = scanner.exec(source);
   if (!match) return results;
 
-  const tokens = codeTokens(source);
+  const tokens = protectedTokens(source);
   let code = tokens.next().value;
   // micromark omits an initial BOM when reporting offsets.
   const bom = source.startsWith('\uFEFF') ? 1 : 0;
   let line = 1;
-  let newline = source.indexOf('\n');
+  const newlines = source.matchAll(/\r\n?|\n/g);
+  let newline = newlines.next().value;
   for (; match; match = scanner.exec(source)) {
     const offset = match.index;
     while (code && code.end.offset + bom <= offset) code = tokens.next().value;
@@ -49,9 +72,9 @@ function scanText(source: string, pattern: RegExp): Array<{ match: RegExpExecArr
       scanner.lastIndex = code.end.offset + bom;
       continue;
     }
-    while (newline !== -1 && newline < offset) {
+    while (newline && newline.index < offset) {
       line++;
-      newline = source.indexOf('\n', newline + 1);
+      newline = newlines.next().value;
     }
     results.push({ match, offset, line });
   }
@@ -69,7 +92,15 @@ function embedEdits(source: string): Edit[] {
     const modifier = match[2]?.trim() ?? '';
     // Obsidian uses the modifier for a display width (300 or 300x200) or an alt text.
     const alt = /^\d+(?:x\d+)?$/.test(modifier) || !modifier ? target.split('/').pop()!.replace(IMAGE_EXTENSION, '') : modifier;
-    const label = alt.replace(/[\[\]\\]/g, '');
+    // A caption is inline text. Normalize simple HTML before the embed becomes
+    // an image token, so a second pass cannot change the caption or block it.
+    let caption = '';
+    let cursor = 0;
+    for (const { match, offset: start } of scanText(alt, /<!--(?:(?!-->)[\s\S])*-->|<br\s*\/?>/i)) {
+      caption += alt.slice(cursor, start) + (match[0].startsWith('<!--') ? '' : ' ');
+      cursor = start + match[0].length;
+    }
+    const label = (caption + alt.slice(cursor)).trim().replace(/[\[\]\\]/g, '');
     return [{ start: offset, end: offset + match[0].length, text: '![' + label + '](<' + target.replace(/[<>]/g, '') + '>)' }];
   });
 }
@@ -99,7 +130,7 @@ export function normalizeSimpleHtml(source: string) {
         if (/^(?:<!--(?:(?!-->)[\s\S])*-->\s*)+$/.test(token.raw)) {
           edits.push({ start, end: start + token.raw.length, text: token.raw.replace(/[^\n]/g, '') });
         } else if (!inTable && /^<br\s*\/?>\s*$/i.test(token.raw)) {
-          edits.push({ start, end: start + token.raw.length, text: token.raw.replace(/<br\s*\/?>/i, '  \n') });
+          edits.push({ start, end: start + token.raw.length, text: token.raw.replace(/<br\s*\/?>/i, ' '.repeat(2) + '\n') });
         }
       } else if (token.type === 'list') {
         visit(token.items, token.raw, start, inTable);
@@ -166,34 +197,61 @@ function flatten(list: Tokens.List): string {
 
 /** An explicit user action: flatten simple lists without dropping child items. */
 export function simplifyNestedLists(source: string): string {
-  const { body } = parseFrontmatter(source);
-  const prefix = source.slice(0, source.length - body.length);
-  source = body;
+  const normalized = normalizeLineEndings(source);
+  const { body } = parseFrontmatter(normalized);
+  const prefixLength = normalized.length - body.length;
+  const originalOffset = originalOffsets(source);
+  const originalSlice = (start: number, end: number) =>
+    source.slice(originalOffset(prefixLength + start), originalOffset(prefixLength + end));
+  const ending = /\r\n?|\n/.exec(source)?.[0] ?? '\n';
   let cursor = 0;
-  let result = '';
+  let result = source.slice(0, originalOffset(prefixLength));
   let multilineCode: Array<{ start: number; end: number }> | undefined;
-  for (const token of marked.lexer(source)) {
-    const start = source.indexOf(token.raw, cursor);
+  for (const token of marked.lexer(body)) {
+    const start = body.indexOf(token.raw, cursor);
     if (start < 0) continue;
-    result += source.slice(cursor, start);
+    result += originalSlice(cursor, start);
     const nested = token.type === 'list' && (token as Tokens.List).items.some(item => item.tokens.some(child => child.type === 'list'));
     const end = start + token.raw.length;
     let flattenable = nested && canFlatten(token as Tokens.List);
     if (flattenable && /[`~]/.test(token.raw)) {
       // Flattening joins lines with spaces, which would change multiline code.
-      multilineCode ??= [...codeTokens(source)]
+      multilineCode ??= [...codeTokens(body)]
         .filter(code => code.start.line !== code.end.line)
         .map(code => ({ start: code.start.offset, end: code.end.offset }));
-      const bom = source.startsWith('\uFEFF') ? 1 : 0;
+      const bom = body.startsWith('\uFEFF') ? 1 : 0;
       flattenable = !multilineCode.some(code => code.start + bom < end && code.end + bom > start);
     }
-    result += flattenable ? flatten(token as Tokens.List) + '\n' : token.raw;
+    result += flattenable ? (flatten(token as Tokens.List) + '\n').replaceAll('\n', ending) : originalSlice(start, end);
     cursor = end;
   }
-  return prefix + result + source.slice(cursor);
+  return result + originalSlice(cursor, body.length);
 }
 
-const FOOTNOTE_DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]*/;
+const FOOTNOTE_REFERENCE = /\[\^([^\[\]\r\n]+(?:(?:\r\n?|\n)[^\[\]\r\n]+)*)\]/;
+const FOOTNOTE_DEFINITION = new RegExp('^' + FOOTNOTE_REFERENCE.source + ':[ \\t]*', 'm');
+
+function* footnoteProtectedTokens(source: string) {
+  for (const token of markupTokens(source)) {
+    if (['codeFenced', 'codeIndented', 'codeText', 'resource', 'reference', 'definitionDestination',
+      'definitionTitle', 'htmlFlow', 'htmlText', 'autolink'].includes(token.type)) yield token;
+    // An escaped opening bracket is literal. Other escapes inside a note do
+    // not prevent finding the footnote label itself.
+    if (token.type === 'characterEscape' && source[token.end.offset - 1 + Number(source.startsWith('\uFEFF'))] === '[') yield token;
+  }
+}
+
+function footnoteReferences(source: string) {
+  return scanText(source, FOOTNOTE_REFERENCE, footnoteProtectedTokens);
+}
+
+export function footnoteLines(source: string): number[] {
+  return [...new Set(footnoteReferences(source).map(({ line }) => line))];
+}
+
+function footnoteId(label: string): string {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase();
+}
 
 /**
  * An explicit user action: turn footnotes into numbered endnotes. References
@@ -202,11 +260,14 @@ const FOOTNOTE_DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]*/;
  * definition are left untouched and still reported.
  */
 export function convertFootnotesToEndnotes(source: string): string {
-  const { body } = parseFrontmatter(source);
-  const prefix = source.slice(0, source.length - body.length);
-  const lines = body.split('\n');
-  const definitionPrefixes = new Map(scanText(body, new RegExp(FOOTNOTE_DEFINITION.source, 'm'))
-    .filter(({ offset }) => offset === 0 || body[offset - 1] === '\n')
+  const normalized = normalizeLineEndings(source);
+  const prefixLength = originalOffsets(source)(normalized.length - parseFrontmatter(normalized).body.length);
+  const body = source.slice(prefixLength);
+  const lines = body.split(/\r\n?|\n/);
+  const endings = [...body.matchAll(/\r\n?|\n/g)].map(match => match[0]);
+  const ending = /\r\n?|\n/.exec(source)?.[0] ?? '\n';
+  const definitionPrefixes = new Map(scanText(body, FOOTNOTE_DEFINITION, footnoteProtectedTokens)
+    .filter(({ offset }) => offset === 0 || /[\r\n]/.test(body[offset - 1]))
     .map(({ line, match }) => [line, match]));
   if (!definitionPrefixes.size) return source;
   const protectedLines = new Set<number>();
@@ -215,32 +276,39 @@ export function convertFootnotesToEndnotes(source: string): string {
     for (let line = code.start.line; line <= code.end.line; line++) protectedLines.add(line);
   }
   const definitions = new Map<string, string>();
-  const kept: string[] = [];
+  const kept: number[] = [];
   for (let index = 0; index < lines.length; index++) {
     const definition = definitionPrefixes.get(index + 1);
-    if (!definition || protectedLines.has(index + 1)) { kept.push(lines[index]); continue; }
-    const text = [lines[index].slice(definition[0].length)];
+    if (!definition || protectedLines.has(index + 1)) { kept.push(index); continue; }
+    const prefixLines = definition[0].split(/\r\n?|\n/);
+    index += prefixLines.length - 1;
+    const text = [lines[index].slice(prefixLines.at(-1)!.length)];
     // Indented lines continue the note until a blank line or the next definition.
     while (index + 1 < lines.length && !protectedLines.has(index + 2)
       && /^(?: {2,}|\t)\S/.test(lines[index + 1]) && !FOOTNOTE_DEFINITION.test(lines[index + 1])) text.push(lines[++index].trim());
-    if (!definitions.has(definition[1])) definitions.set(definition[1], text.join(' ').trim());
+    const id = footnoteId(definition[1]);
+    if (!definitions.has(id)) definitions.set(id, text.join(' ').trim());
     // Drop one blank line that separated this definition from the next block.
-    if (kept.length && kept[kept.length - 1] === '' && lines[index + 1] === '') index++;
+    if (kept.length && lines[kept[kept.length - 1]] === '' && lines[index + 1] === '') index++;
   }
   if (!definitions.size) return source;
-  let remaining = kept.join('\n');
+  const remaining = kept.map(index => lines[index] + (endings[index] ?? '')).join('');
   const numbers = new Map<string, number>();
-  const edits: Edit[] = [];
-  for (const { match, offset } of scanText(remaining, /\[\^([^\]\s]+)\]/)) {
-    if (!definitions.has(match[1])) continue;
-    if (!numbers.has(match[1])) numbers.set(match[1], numbers.size + 1);
-    edits.push({ start: offset, end: offset + match[0].length, text: '[' + numbers.get(match[1]) + ']' });
+  function replaceReferences(markdown: string): string {
+    let cursor = 0;
+    let result = '';
+    for (const { match, offset } of footnoteReferences(markdown)) {
+      const id = footnoteId(match[1]);
+      if (!definitions.has(id)) continue;
+      if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
+      result += markdown.slice(cursor, offset) + '[' + numbers.get(id) + ']';
+      cursor = offset + match[0].length;
+    }
+    return result + markdown.slice(cursor);
   }
+  const result = replaceReferences(remaining);
   for (const id of definitions.keys()) if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
-  let cursor = 0;
-  let result = '';
-  for (const edit of edits) { result += remaining.slice(cursor, edit.start) + edit.text; cursor = edit.end; }
-  remaining = result + remaining.slice(cursor);
-  const notes = [...numbers.entries()].sort((a, b) => a[1] - b[1]).map(([id, number]) => '[' + number + '] ' + definitions.get(id)).join('\n\n');
-  return prefix + remaining.replace(/\s+$/, '') + '\n\n---\n\n' + notes + '\n';
+  const notes = [...numbers].map(([id, number]) =>
+    '[' + number + '] ' + replaceReferences(definitions.get(id)!)).join(ending.repeat(2));
+  return source.slice(0, prefixLength) + result.trimEnd() + ending.repeat(2) + '---' + ending.repeat(2) + notes + ending;
 }

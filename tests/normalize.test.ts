@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertFootnotesToEndnotes, fencedLines, normalizeSimpleHtml, wikilinkLines } from '../src/normalize';
+import { convertFootnotesToEndnotes, fencedLines, normalizeSimpleHtml, simplifyNestedLists, wikilinkLines } from '../src/normalize';
 import { createPlan } from '../src/plan';
 
 describe('normalization of Markdown code', () => {
@@ -79,10 +79,49 @@ describe('normalization of Markdown code', () => {
     expect(normalizeSimpleHtml('`![[` ![[real.png]]').markdown).toBe('`![[` ![real](<real.png>)');
   });
 
+  it('normalizes breaks and comments in Obsidian image captions in one pass', () => {
+    const source = '![[photo.png|Before<br />After<!-- hidden -->]]\n\n`![[ignored.png|<br>]]`';
+    const normalized = normalizeSimpleHtml(source).markdown;
+    expect(normalized).toBe('![Before After](<photo.png>)\n\n`![[ignored.png|<br>]]`');
+    expect(normalizeSimpleHtml(normalized).markdown).toBe(normalized);
+    const plan = createPlan(source);
+    expect(plan.assets.map(asset => asset.label)).toEqual(['Before After']);
+    expect(plan.issues.filter(issue => issue.severity === 'error')).toEqual([]);
+  });
+
   it('keeps multiline code examples intact during footnote conversion', () => {
     const code = 'See `code spanning\n[^literal]: example\n[^a]\ntwo lines`';
     const source = 'Claim[^a].\n\n' + code + '\n\n[^a]: `actual note`';
 
     expect(convertFootnotesToEndnotes(source)).toBe('Claim[1].\n\n' + code + '\n\n---\n\n[1] `actual note`\n');
+  });
+
+  it('gives the App list fix and the planner the same results for LF and CRLF', () => {
+    const source = '---\ntitle: Lists\n---\n\n- Parent\n  wraps here\n  - Child\n    - Grandchild\n- Sibling\n\n~~~md\n- Literal\n  - Nested\n~~~';
+    const crlf = source.replaceAll('\n', '\r\n');
+    expect(createPlan(crlf)).toEqual(createPlan(source));
+    expect(createPlan(source).issues.some(issue => issue.id === 'nested-list')).toBe(true);
+    const fixed = simplifyNestedLists(source);
+    expect(simplifyNestedLists(crlf)).toBe(fixed.replaceAll('\n', '\r\n'));
+    expect(createPlan(simplifyNestedLists(crlf))).toEqual(createPlan(fixed));
+    expect(fixed).toContain('- Parent wraps here\n- Child\n- Grandchild\n- Sibling');
+    expect(fixed).toContain('~~~md\n- Literal\n  - Nested\n~~~');
+    expect(createPlan(fixed).issues.some(issue => issue.severity === 'error')).toBe(false);
+  });
+
+  it('resolves chained and cyclic references, image captions and wrapped labels', () => {
+    const source = 'Claim[^long\nlabel].\n\n![Chart [^b]](photo[^ignored].png)\n\n'
+      + 'Literal `[^long label]`.\n\n[^long\nlabel]: See [^b].\n[^b]: See [^c].\n[^c]: Back to [^long label].';
+    const expected = 'Claim[1].\n\n![Chart [2]](photo[^ignored].png)\n\nLiteral `[^long label]`.\n\n'
+      + '---\n\n[1] See [2].\n\n[2] See [3].\n\n[3] Back to [1].\n';
+    expect(createPlan(source).issues.filter(issue => issue.id === 'footnote').map(issue => issue.line)).toContain(4);
+    for (const input of [source, source.replaceAll('\n', '\r\n')]) {
+      const converted = convertFootnotesToEndnotes(input);
+      expect(converted.replaceAll('\r\n', '\n')).toBe(expected);
+      const plan = createPlan(converted);
+      expect(plan.issues.filter(issue => issue.severity === 'error')).toEqual([]);
+      expect(plan.assets[0]).toMatchObject({ source: 'photo[^ignored].png', label: 'Chart [2]' });
+      expect(convertFootnotesToEndnotes(converted)).toBe(converted);
+    }
   });
 });

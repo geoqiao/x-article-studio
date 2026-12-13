@@ -1,7 +1,7 @@
 import type { RememberedHandles } from './filesystem';
 import type { LocalAssetMap, TableMode } from './types';
 
-export type SavedDraft = { markdown: string; title: string; tableMode: TableMode; documentPath: string; files: Array<[string, File]>; handles?: RememberedHandles };
+export type SavedDraft = { markdown: string; title: string; tableMode: TableMode; documentPath: string; files: Array<[string, File]>; handles?: RememberedHandles; attachmentVersion?: 1 };
 
 async function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -29,7 +29,7 @@ export async function saveDraft(draft: Omit<SavedDraft, 'files' | 'handles'>, fi
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction('draft', 'readwrite');
       const store = transaction.objectStore('draft');
-      const record = { ...draft, files: [...files] };
+      const record = { ...draft, files: [...files], attachmentVersion: 1 };
       // File handles are stored where the browser can clone them; otherwise save the rest.
       try { store.put({ ...record, handles }, 'current'); } catch { store.put(record, 'current'); }
       transaction.oncomplete = () => resolve();

@@ -17,10 +17,12 @@ import { exportDraftBackup } from "./backup";
 import { convertFootnotesToEndnotes, simplifyNestedLists } from "./normalize";
 import {
   COVER_KEY,
+  createLocalFileResolver,
   downloadBlob,
+  imageAttachmentKey,
   MAX_SOURCE_BYTES,
   normalizePath,
-  resolveLocalFile,
+  restoreLocalFiles,
 } from "./files";
 import {
   dropHandles,
@@ -44,7 +46,7 @@ import {
   type BridgeJob,
 } from "./bridge";
 import { loadDraft, saveDraft } from "./storage";
-import { SAMPLE, createSampleImage } from "./sample";
+import { SAMPLE, TABLE_EXAMPLE, createSampleImage } from "./sample";
 import { copyArticleBody, createArticleClipboard } from "./clipboard";
 import logoUrl from "../public/logo.svg";
 import { EditorHeader } from "./components/EditorHeader";
@@ -226,6 +228,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const openTableExample = new URLSearchParams(window.location.search).get("example") === "table";
     (async () => {
       try {
         const saved = await loadDraft();
@@ -233,11 +236,22 @@ export default function App() {
         if (saved && typeof saved.markdown === "string") {
           setMarkdown(saved.markdown);
           setTitle(saved.title || "");
-          setTableMode(saved.tableMode === "image" ? "image" : "native");
-          setDocumentPath(saved.documentPath || "");
-          setFiles(new Map(saved.files || []));
+          const mode = saved.tableMode === "image" ? "image" : "native";
+          const path = saved.documentPath || "";
+          setTableMode(mode);
+          setDocumentPath(path);
+          const entries = saved.files || [];
+          if (!saved.attachmentVersion && entries.length) {
+            const draftPlan = createPlan(saved.markdown, mode, saved.title || "", path);
+            const sources = draftPlan.assets.filter(asset => asset.kind === "image").map(asset => asset.source);
+            if (draftPlan.cover) sources.push(draftPlan.cover.source);
+            setFiles(restoreLocalFiles(entries, sources));
+          } else setFiles(new Map(entries));
           if (saved.handles && typeof saved.handles === "object")
             setHandles(saved.handles);
+          if (openTableExample) setModal("table-example");
+        } else if (openTableExample) {
+          setMarkdown(TABLE_EXAMPLE);
         } else {
           const sample = await createSampleImage();
           if (!cancelled) setFiles(new Map([["assets/workflow.png", sample]]));
@@ -245,11 +259,21 @@ export default function App() {
       } catch {
         if (!cancelled) {
           setSaving("Local saving unavailable");
-          const sample = await createSampleImage();
-          if (!cancelled) setFiles(new Map([["assets/workflow.png", sample]]));
+          if (openTableExample) setMarkdown(TABLE_EXAMPLE);
+          else {
+            const sample = await createSampleImage();
+            if (!cancelled) setFiles(new Map([["assets/workflow.png", sample]]));
+          }
         }
       } finally {
-        if (!cancelled) setBooting(false);
+        if (!cancelled) {
+          if (openTableExample) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("example");
+            window.history.replaceState(window.history.state, "", url);
+          }
+          setBooting(false);
+        }
       }
     })();
     if (!STANDALONE)
@@ -486,9 +510,10 @@ export default function App() {
         );
       const matches = new Map<string, File>();
       let ambiguous = 0;
+      const resolveIncoming = createLocalFileResolver(incomingImages, path, wanted);
       for (const source of wanted) {
         try {
-          const file = resolveLocalFile(source, incomingImages, path, sources);
+          const file = resolveIncoming(source);
           if (file) matches.set(source, file);
         } catch {
           ambiguous++;
@@ -511,7 +536,6 @@ export default function App() {
       const matchedFiles = new Set(matches.values());
       for (const [key, file] of incomingImages)
         if (!fromFolder || matchedFiles.has(file)) merged.set(key, file);
-      for (const [source, file] of matches) merged.set(source, file);
       if (
         [...new Set(merged.values())].reduce(
           (sum, file) => sum + file.size,
@@ -526,7 +550,8 @@ export default function App() {
         setFiles(merged);
         setImageUndo((old) => {
           const next = new Map(old);
-          for (const source of matches.keys()) next.delete(source);
+          for (const source of matches.keys())
+            if (!merged.has(imageAttachmentKey(source))) next.delete(source);
           return next;
         });
       }
@@ -560,20 +585,23 @@ export default function App() {
             docs[0].name +
             ". " +
             (wanted.length > matches.size
-              ? "Select the image folder for this import. Previous image choices were cleared."
+              ? ambiguous
+                ? "Some image paths are ambiguous. Select their parent folder or use Choose file for each image."
+                : "Select the image folder for this import. Previous image choices were cleared."
               : fromFolder && !matchFolder && folder && matches.size
                 ? `Images matched from the remembered folder “${folder.name}”.`
                 : "The preview updates automatically."),
         );
       } else if (insertImages) {
         const coverFile = target.cover && matches.get(target.cover.source);
+        const resolveMerged = createLocalFileResolver(merged, path, wanted);
         const newImages = images.filter(
           (file) =>
             file !== coverFile &&
             !plan.assets.some((asset) => {
               try {
                 return (
-                  resolveLocalFile(asset.source, merged, path, sources) === file
+                  resolveMerged(asset.source) === file
                 );
               } catch {
                 return false;
@@ -608,7 +636,9 @@ export default function App() {
           docs.length > 1
             ? "Images added. Import one Markdown file to choose the article."
             : images.length
-              ? "Images added. Preview updating…"
+              ? ambiguous
+                ? "Some image paths are ambiguous. Select their parent folder or use Choose file for each image."
+                : "Images added. Preview updating…"
               : "Choose a Markdown file or PNG, JPEG, or WebP images.",
         );
       }
@@ -687,36 +717,34 @@ export default function App() {
           ? [...sources, next.cover.source]
           : sources;
       const merged: LocalAssetMap = new Map(files);
-      let matched = 0;
+      const resolveFolder = createLocalFileResolver(folderImages, documentPath, wanted);
+      const resolveCurrent = createLocalFileResolver(files, documentPath, wanted);
+      const matched = new Set<File>();
+      let ambiguous = 0;
       for (const source of wanted) {
-        if (files.has(source)) continue;
         try {
-          const found = resolveLocalFile(
-            source,
-            folderImages,
-            documentPath,
-            sources,
-          );
-          if (found) {
-            merged.set(source, found);
-            matched++;
-          }
+          if (resolveCurrent(source)) continue;
+          const found = resolveFolder(source);
+          if (found) matched.add(found);
         } catch {
-          /* ambiguous: the Images panel explains */
+          ambiguous++;
         }
       }
+      for (const [path, file] of folderImages)
+        if (matched.has(file)) merged.set(path, file);
       assetCache.current.clear();
       setHighlightedLine(undefined);
       setDraftJob(null);
       setMarkdown(text);
-      if (matched) setFiles(merged);
+      if (matched.size) setFiles(merged);
       loadedModified.current = file.lastModified;
       setFileChanged(false);
       setNotice(
         `Reloaded ${file.name} from disk.` +
-          (matched
-            ? ` Matched ${matched} new image${matched === 1 ? "" : "s"}.`
-            : ""),
+          (matched.size
+            ? ` Matched ${matched.size} new image${matched.size === 1 ? "" : "s"}.`
+            : "") +
+          (ambiguous ? " Some image paths need a manual choice in Images." : ""),
       );
     } catch (error) {
       if (sequence !== importSequence.current) return;
@@ -762,8 +790,9 @@ export default function App() {
   }
 
   function replaceImage(source: string, file: File) {
-    setImageUndo((old) => new Map(old).set(source, files.get(source)));
-    setFiles(new Map(files).set(source, file));
+    const key = imageAttachmentKey(source);
+    setImageUndo((old) => new Map(old).set(source, files.get(key)));
+    setFiles(new Map(files).set(key, file));
     setNotice(
       "Image changed. Use Undo change beside the image to restore the previous choice.",
     );
@@ -794,8 +823,8 @@ export default function App() {
     if (!imageUndo.has(source)) return;
     const previous = imageUndo.get(source);
     const next = new Map(files);
-    if (previous) next.set(source, previous);
-    else next.delete(source);
+    if (previous) next.set(imageAttachmentKey(source), previous);
+    else next.delete(imageAttachmentKey(source));
     setFiles(next);
     setImageUndo((old) => {
       const history = new Map(old);
@@ -966,9 +995,9 @@ export default function App() {
     });
   }
 
-  async function replaceDocument(example: boolean) {
+  async function replaceDocument(kind: "new" | "example" | "table-example") {
     const sequence = ++importSequence.current;
-    const nextFiles: LocalAssetMap = example
+    const nextFiles: LocalAssetMap = kind === "example"
       ? new Map([["assets/workflow.png", await createSampleImage()]])
       : new Map();
     if (sequence !== importSequence.current) return;
@@ -984,7 +1013,7 @@ export default function App() {
     loadedModified.current = 0;
     setFileChanged(false);
     setMobileView("write");
-    setMarkdown(example ? SAMPLE : "");
+    setMarkdown(kind === "table-example" ? TABLE_EXAMPLE : kind === "example" ? SAMPLE : "");
     setFiles(nextFiles);
   }
 
@@ -1301,7 +1330,7 @@ export default function App() {
         }}
         onUpdateSettings={setSettings}
         onSaveMarkdown={saveMarkdown}
-        onReplaceDocument={(example) => void replaceDocument(example)}
+        onReplaceDocument={(kind) => void replaceDocument(kind)}
         onImportDropped={(selected) => void importFiles(selected, true)}
         onPickImages={() => imageInput.current?.click()}
         onMatchFolder={() => void matchFolderFromDisk()}
