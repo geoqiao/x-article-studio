@@ -11,14 +11,14 @@ the review. Only extension pages can change the setting.
 
 The build includes `http://localhost:4318` and `http://127.0.0.1:4318`. Set
 `ARTICLE_STUDIO_ORIGIN=https://md2xarticle.com` while running
-`pnpm build:extension` to add one exact deployment origin. Wildcards, paths, and
+`bun run build:extension` to add one exact deployment origin. Wildcards, paths, and
 non-HTTP origins are rejected.
 
-`pnpm build:production` and `pnpm run deploy` include the production origin automatically.
+`bun run build:production` and `bun run deploy` include the production origin automatically.
 After rebuilding, reload the unpacked extension at `chrome://extensions`, then
 refresh the app. Chrome Web Store publication is a separate step.
 
-For Chrome Web Store, run `pnpm build:store`. This creates
+For Chrome Web Store, run `bun run build:store`. This creates
 `dist-extension-store/` and `extension/store/article-studio-<version>.zip`, restricted
 to `https://md2xarticle.com` and the X article editor, without localhost access.
 The store package uses only `scripting` plus these host permissions. Tab lookup

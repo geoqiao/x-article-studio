@@ -61,4 +61,4 @@ Each problem names a line or a file. Prefer the lossless flags over editing text
 - Keep the companion's per-draft review enabled. The user confirms each draft in the companion.
 - `warnings` are not blockers (inline code styling, task lists, wikilinks, shell pipes, downscaled images). Report them; do not rewrite the article to silence them unless the user asks.
 - Do not retry a run that returned `uncertain`, and do not run `create` twice for one article without checking the first result: each run creates a separate draft.
-- `scripts/studio-core.mjs` is generated from the website's source by `pnpm build:skill`; do not edit it by hand.
+- `scripts/studio-core.mjs` is generated from the website's source by `bun run build:skill`; do not edit it by hand.

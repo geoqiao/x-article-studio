@@ -11,8 +11,8 @@
     "build:store": "ARTICLE_STUDIO_ORIGIN=https://md2xarticle.com node scripts/build-extension.mjs --store",
     "build:html": "node scripts/build-html-preview.mjs",
     "build:skill": "node scripts/build-skill.mjs",
-    "build": "pnpm check && pnpm build:extension && pnpm build:skill && vite build",
-    "build:production": "ARTICLE_STUDIO_ORIGIN=https://md2xarticle.com pnpm build",
+    "build": "bun run check && bun run build:extension && bun run build:skill && vite build",
+    "build:production": "ARTICLE_STUDIO_ORIGIN=https://md2xarticle.com bun run build",
     "deploy": "wrangler deploy",
     "deploy:www": "wrangler deploy --config wrangler.www.jsonc",
     "preview": "vite preview --host 127.0.0.1 --port 4318 --strictPort"
@@ -44,5 +44,9 @@
     "vitest": "^3.2.4",
     "wrangler": "4.131.2"
   },
-  "packageManager": "pnpm@11.5.0"
+  "trustedDependencies": ["esbuild", "workerd"],
+  "packageManager": "bun@1.3.13",
+  "workspaces": [
+    "."
+  ]
 }
