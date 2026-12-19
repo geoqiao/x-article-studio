@@ -1,14 +1,38 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
+import { SAMPLE } from '../src/sample';
 
 const run = promisify(execFile);
 const prepare = fileURLToPath(new URL('../skills/md2xarticle/scripts/prepare.mjs', import.meta.url));
+
+it('preflights the editor sample article with real PNG assets and no browser', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'article-skill-sample-'));
+  try {
+    const article = join(root, 'sample.md');
+    const cover = join(root, 'cover.png');
+    const image = join(root, 'assets', 'workflow.png');
+    const png = new URL('../public/og/md2xarticle.png', import.meta.url);
+    await mkdir(join(root, 'assets'));
+    await Promise.all([writeFile(article, SAMPLE), copyFile(png, image), copyFile(png, cover)]);
+    const { stdout, stderr } = await run(process.execPath, [prepare, article], {
+      env: { PATH: root, TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(stderr).toBe('');
+    expect(JSON.parse(stdout)).toEqual({
+      ok: true, article, loaded: article, url: 'https://md2xarticle.com/', images: [image],
+      cover, coverInput: cover, coverCandidates: [], transforms: [], problems: [], warnings: [], notes: [],
+    });
+    expect(await readFile(article, 'utf8')).toBe(SAMPLE);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it('refuses to stage distinct paths that resolve to the same fallback file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'article-skill-paths-'));
@@ -38,7 +62,7 @@ it('resolves percent-encoded Markdown destinations once on disk', async () => {
   }
 });
 
-it('prepares skill downloads and embedded uploads in article order', async () => {
+it('returns downloaded and local file paths in article order without generating browser code', async () => {
   const root = await mkdtemp(join(tmpdir(), 'article-skill-test-'));
   const article = join(root, 'article.md');
   const completed: string[] = [];
@@ -74,20 +98,55 @@ it('prepares skill downloads and embedded uploads in article order', async () =>
     const expected = Array.from({ length: 8 }, (_, index) => `remote-${index + 1}-${index + 1}.png`);
     expected.splice(1, 0, 'local.png');
     expect(result.images.map((path: string) => basename(path))).toEqual(expected);
-    expect(result.problems).toEqual([]);
-    expect(result.cover).toBe(join(root, 'cover.png'));
+    expect(result).toMatchObject({
+      ok: true,
+      article,
+      url: 'https://md2xarticle.com/',
+      problems: [],
+      cover: join(root, 'cover.png'),
+      coverInput: join(root, 'cover.png'),
+    });
+    expect(result).not.toHaveProperty('create');
+    expect(result).not.toHaveProperty('wait');
     const rewritten = await readFile(result.loaded, 'utf8');
     expect(rewritten).toContain('![Image](<remote/remote-1-1.png>)');
-    const script = await readFile(result.create, 'utf8');
-    const config = JSON.parse(/^  const config = (.+);$/m.exec(script)![1]);
-    expect(config.files.map((file: { name: string }) => file.name)).toEqual(['article.md', ...expected]);
-    expect(Buffer.from(config.files[1].base64, 'base64').toString()).toBe('fixture /1.png');
-    expect(config.coverInput.name).toBe('cover.png');
-    expect(Buffer.from(config.coverInput.base64, 'base64').toString()).toBe('cover bytes');
+    expect(await readFile(result.images[0], 'utf8')).toBe('fixture /1.png');
+    expect(await readFile(result.coverInput, 'utf8')).toBe('cover bytes');
   } finally {
     releaseFirst();
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('keeps a body image available to import when the same file is also the cover', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'article-skill-cover-'));
+  try {
+    const article = join(root, 'article.md');
+    const cover = join(root, 'cover.png');
+    await writeFile(cover, 'cover bytes');
+    await writeFile(article, '# Article\n\n![Body image](cover.png)');
+    const { stdout } = await run(process.execPath, [prepare, article], { env: { ...process.env, TMPDIR: root } });
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: true, loaded: article, images: [cover], cover, coverInput: cover, problems: [],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('leaves a remote frontmatter cover for the editor and reports no local cover input', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'article-skill-remote-cover-'));
+  try {
+    const article = join(root, 'article.md');
+    const cover = 'https://example.invalid/cover.png';
+    await writeFile(article, `---\ncover: ${cover}\n---\n# Article\n\nBody text.`);
+    const { stdout } = await run(process.execPath, [prepare, article], { env: { ...process.env, TMPDIR: root } });
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: true, loaded: article, images: [], cover, coverInput: null, problems: [],
+    });
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

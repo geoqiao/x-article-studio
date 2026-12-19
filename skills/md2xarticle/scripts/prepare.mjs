@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Checks a Markdown article the way md2xarticle.com does, resolves its local images
 // and cover, downloads remote images, applies requested lossless conversions to a
-// temporary copy, then writes the playwright-cli scripts that create the X draft.
+// temporary copy, then reports the prepared files for a browser or a human.
 // Needs only node: the website's checks are bundled in studio-core.mjs.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,7 +100,13 @@ const bodyPaths = new Map();
 /** A referenced image on disk: exact path first, then a unique match by path suffix or file name. */
 function locate(reference, role) {
   const source = reference.replace(/^<|>$/g, '');
-  if (source.startsWith('file://')) return fileURLToPath(source);
+  if (source.startsWith('file://')) {
+    try { return fileURLToPath(source); }
+    catch {
+      problems.push(`${role} has an invalid file URL: ${reference}`);
+      return undefined;
+    }
+  }
   let decoded;
   try { decoded = decodeURIComponent(source); } catch { decoded = source; }
   const direct = isAbsolute(decoded) ? decoded : resolve(articleDirectory, decoded);
@@ -132,7 +138,9 @@ function locate(reference, role) {
 const files = new Map(); // absolute path → size
 function addImage(path, reference, role) {
   if (!SUPPORTED.has(extname(path).toLowerCase())) return problems.push(`${role} must be PNG, JPEG, WebP or SVG; convert it first: ${reference}`), undefined;
-  const { size } = statSync(path);
+  const info = statSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile()) return problems.push(`${role} is not a readable file: ${reference}`), undefined;
+  const { size } = info;
   if (size > MAX_SOURCE_BYTES) return problems.push(`${role} is over 40 MiB; resize it first: ${reference}`), undefined;
   if (size > MAX_IMAGE_BYTES) notes.push(`${role} is over 5 MiB and will be downscaled by the website: ${reference}`);
   files.set(path, size);
@@ -192,6 +200,8 @@ for (const reference of bodySources) {
   else { const path = locate(reference, 'Image'); if (path) addImage(path, reference, 'Image'); }
 }
 
+const bodyImages = [...files.keys()];
+
 // Cover: --cover, then frontmatter, then cover.* beside the article. Otherwise list
 // candidates for the agent to confirm with the user; never guess a cover.
 let coverInput;
@@ -218,7 +228,6 @@ if (coverOption) {
   }
 }
 
-const bodyImages = [...files.keys()].filter((path) => path !== coverInput);
 // The website matches selected files to Markdown paths by file name.
 const names = new Map();
 for (const path of bodyImages) {
@@ -238,25 +247,19 @@ if (transforms.length || destinations.size) {
   if (destinations.size) transforms.push(`${destinations.size} remote image(s) downloaded`);
 }
 
-// Playwright attached to the user's Chrome cannot upload by path, so file contents
-// travel inside the script. Very large selections fall back to paths.
-const MIME = { '.md': 'text/markdown', '.markdown': 'text/markdown', '.mdown': 'text/markdown', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
-const MAX_EMBEDDED_BYTES = 45 * 1024 * 1024;
-const uploads = [loaded, ...bodyImages, ...(coverInput ? [coverInput] : [])];
-const embed = uploads.reduce((total, path) => total + statSync(path).size, 0) <= MAX_EMBEDDED_BYTES;
-if (!embed) notes.push('Files total more than 45 MiB, so the script uploads them by path. If the upload step times out in the user’s Chrome, shrink the largest images first.');
-const result = { article: articlePath, loaded, url, images: bodyImages, cover: cover ?? null, coverCandidates, transforms, problems, warnings, notes };
-if (!problems.length) {
-  const template = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
-  const preparedUploads = embed ? await mapConcurrent(uploads, async (path) => ({
-    name: basename(path), mimeType: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream', base64: (await readFile(path)).toString('base64'),
-  })) : uploads;
-  const files = coverInput ? preparedUploads.slice(0, -1) : preparedUploads;
-  const config = JSON.stringify({ url, files, coverInput: coverInput ? preparedUploads.at(-1) : null, expectsCover: Boolean(cover) });
-  writeFileSync(join(workDirectory, 'create.js'), template('./create.template.js').replace('__CONFIG__', () => config));
-  writeFileSync(join(workDirectory, 'wait.js'), template('./wait.template.js'));
-  result.create = join(workDirectory, 'create.js');
-  result.wait = join(workDirectory, 'wait.js');
-}
+const result = {
+  ok: problems.length === 0,
+  article: articlePath,
+  loaded,
+  url,
+  images: bodyImages,
+  cover: cover ?? null,
+  coverInput: coverInput ?? null,
+  coverCandidates,
+  transforms,
+  problems,
+  warnings,
+  notes,
+};
 console.log(JSON.stringify(result, null, 2));
-process.exit(problems.length ? 1 : 0);
+process.exitCode = result.ok ? 0 : 1;
