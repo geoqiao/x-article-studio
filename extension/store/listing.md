@@ -55,7 +55,7 @@ What it handles:
 - Render Mermaid diagrams to 2x PNG images in your browser (no manual screenshots).
 - Upload and set a cover image from frontmatter (cover:) or the Images panel.
 - Convert footnotes to endnotes and flatten simple nested lists in one click, with line-level diagnostics for anything X cannot represent.
-- Works with the open-source md2xarticle agent skill (md2xarticle.com/x-article-agent-skill) when you enable the optional "Create drafts without this review" setting.
+- Works with the open-source md2xarticle agent skill (md2xarticle.com/x-article-agent-skill). The skill prepares the files locally and uses your existing signed-in browser tool. Keep the companion review enabled to confirm each draft.
 
 How to use:
 1. Install the extension and open https://md2xarticle.com/.

@@ -74,7 +74,7 @@ See [extension instructions](extension/README.md) and [architecture](docs/archit
 
 ## Agent skill
 
-Copy or symlink the [`skills/md2xarticle`](skills/md2xarticle/SKILL.md) directory into your agent's skills folder. The [setup guide](https://md2xarticle.com/x-article-agent-skill) shows how to prepare approved Markdown, images, and a cover, then use `playwright-cli` and the Chrome companion to create an X Article draft. Keep the companion's per-draft review enabled and confirm each draft when prompted. The agent checks the draft in X and returns its URL. Publishing is a separate manual step in X and requires explicit approval for the exact version.
+Copy or symlink the [`skills/md2xarticle`](skills/md2xarticle/SKILL.md) directory into your agent's skills folder. With Node 20+, the skill validates approved Markdown and returns the paths to the prepared Markdown, images and optional cover without opening a browser. The agent uses any existing browser tool that controls your signed-in Chromium profile with the md2xarticle companion enabled. If browser automation is unavailable, open md2xarticle.com, paste the prepared Markdown or import it with its assets, and select **Create X draft**. Keep the companion's per-draft review enabled and confirm each draft there. The agent checks the draft in X and returns its URL when browser access is available. Only a person can publish in X after approving the exact version. See the [setup guide](https://md2xarticle.com/x-article-agent-skill).
 
 ## Format support
 
