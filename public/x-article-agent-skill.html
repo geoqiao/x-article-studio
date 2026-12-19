@@ -27,13 +27,14 @@ ln -s "$PWD/x-article-studio/skills/md2xarticle" ~/.agents/skills/md2xarticle</c
   --cover /path/to/cover.png \
   --endnotes --flatten-lists</code></pre>
 <h3>2. Use your existing signed-in browser tool</h3>
-<p>Use any browser-use tool that can open md2xarticle.com in a desktop Chromium session signed in to the intended X account with Articles access and the md2xarticle companion enabled. Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. Keep <strong>Create drafts without this review</strong> off in the companion settings.</p>
+<p>Use any browser-use tool that can open md2xarticle.com in a desktop Chromium session signed in to the intended X account with Articles access and the md2xarticle companion enabled. Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. We recommend leaving <strong>Create drafts without this review</strong> off.</p>
 <ol>
 <li>Use <strong>Import Markdown</strong> with the prepared Markdown and its images, or attach the images separately from <strong>Images</strong>. If <code>coverInput</code> is present, attach it in <strong>Images → Cover</strong>. A remote frontmatter cover loads in the editor.</li>
 <li>Wait for <strong>Preview up to date</strong> and an enabled <strong>Create X draft</strong>. Check the title, content, images and cover, and resolve any issues shown above the preview. With your approval, the agent clicks <strong>Create X draft</strong> on the website.</li>
-<li>When the editor says it is waiting for confirmation, review the staged article and click <strong>Create X draft</strong> in the companion tab. Follow the job under the editor toolbar. After <strong>Draft created in X</strong> appears, the agent opens <strong>Open draft in X</strong>, verifies the draft and returns the URL.</li>
+<li>When the editor says it is waiting for confirmation, review the staged article and click <strong>Create X draft</strong> in the companion tab. If you already enabled <strong>Create drafts without this review</strong>, the draft starts without a confirmation prompt and the agent follows progress under the toolbar with your settings intact.</li>
+<li>After <strong>Draft created in X</strong> appears, the agent opens <strong>Open draft in X</strong>, verifies the draft and returns the URL. In X <strong>Preview</strong>, check both edges of wide images and horizontal Mermaid diagrams. If a diagram is cropped, try a more compact or vertical layout.</li>
 </ol>
-<p>Use the tool's file chooser or the inputs named <strong>Import Markdown file</strong>, <strong>Add image files</strong> and <strong>Choose cover image</strong>. If the tool cannot access the companion tab, choose local files or reach the intended session, you can take over that step.</p>
+<p>If the editor button's tooltip or accessible name differs from its visible label, use the visible text <strong>Create X draft</strong> to locate it. Use the tool's file chooser or the inputs named <strong>Import Markdown file</strong>, <strong>Add image files</strong> and <strong>Choose cover image</strong>. If the tool cannot access the companion tab, choose local files or reach the intended session, you can take over that step.</p>
 <p>If the companion setup dialog appears, enable the companion in the same profile and reload. If the draft fails, follow the error in the editor or companion. If the result is uncertain or the status disappears, check the companion review and X Articles before retrying.</p>
 <h3>3. Create a draft by hand</h3>
 <ol>
@@ -41,7 +42,7 @@ ln -s "$PWD/x-article-studio/skills/md2xarticle" ~/.agents/skills/md2xarticle</c
 <li>Open <a href="/">md2xarticle.com</a> in your signed-in browser with the companion enabled. Paste the prepared Markdown or import it with its assets, check the preview and click <strong>Create X draft</strong>. Confirm in the companion review and open the unpublished draft in X.</li>
 </ol>
 <h2>Boundaries and safety</h2>
-<ul><li>Keep the companion's per-draft review enabled. The user confirms each draft in the companion.</li>
+<ul><li>We recommend the companion's per-draft review. When enabled, you confirm the draft in the companion.</li>
 <li><strong>Drafts and source files:</strong> the companion creates unpublished drafts. Agents never click <strong>Publish</strong> in X. Publishing is a manual step after approval of the exact version. Original Markdown files stay intact.</li>
 <li><strong>Same format limits as the web editor:</strong> up to 40 prepared images and 20 MiB total (images between 5 and 40 MiB are downscaled automatically); ALT text, GIF, and video are not set by this tool; X's firewall may block shell commands piped into a shell (<code>curl … | sh</code>), which <code>prepare.mjs</code> warns about ahead of time.</li></ul>
 <h2>Related guides</h2><ul><li><a href="/x-article-tables">Add a table to an X Article</a></li><li><a href="/mermaid-diagrams-x-articles">Add Mermaid diagrams to X Articles</a></li><li><a href="/markdown-images-x-articles">Markdown images in X Articles, including Obsidian notes</a></li><li><a href="/support">Full Markdown to X Articles guide</a></li><li><a href="https://github.com/geoqiao/x-article-studio/tree/main/skills/md2xarticle">Source code on GitHub</a></li></ul>

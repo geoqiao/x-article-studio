@@ -23,12 +23,12 @@ The script uses the website's content checks and outputs JSON without opening a 
 
 ## 2. Create a draft with the available browser
 
-Use any browser-use tool that can operate in a desktop Chromium session signed in to the intended X account with Articles access and the [md2xarticle companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) enabled (0.1.2+ for covers and status). Verify **Create drafts without this review** is off in the companion's settings. Ask the user to verify it when the tool cannot access settings.
+Use any browser-use tool that can operate in a desktop Chromium session signed in to the intended X account with Articles access and the [md2xarticle companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) enabled (0.1.2+ for covers and status). Recommend leaving **Create drafts without this review** off so the user can confirm each draft.
 
 1. Open the editor in that profile. **Import Markdown** using `loaded` and `images` together, or import `loaded` first, then attach `images` through **Images → Add images**. For text-only articles you can paste `loaded` into **Markdown source**. When pasting, check the title and clear any cover or attachments left from an earlier article.
 2. If `coverInput` is set, select it through **Images → Cover → Choose cover** (or **Replace cover**). Wait for **Preview up to date**, an enabled **Create X draft**, and a ready cover preview if one is expected (`#article-cover[data-state="ready"]`). Check the preview's title and assets. Resolve any issues displayed above it (`#draft-issues`) before proceeding.
-3. With the user's authorization, click the editor's **Create X draft** once. When the editor says **Waiting for your confirmation in the companion review**, have the user check the staged article and click **Create X draft** in the companion tab. Leave the editor open to track the same job after confirmation.
-4. Wait through **Opening X Articles** or **Uploading images to X**. On **Draft created in X**, follow **Open draft in X**, verify the title, content, images and cover, then return the URL. The editor's `#draft-status` exposes `data-status`, `data-draft-url` and `data-error-code` for tools that can read the DOM.
+3. With the user's authorization, click the editor's **Create X draft** once. When the editor says **Waiting for your confirmation in the companion review**, have the user check the staged article and click **Create X draft** in the companion tab. If the user already enabled **Create drafts without this review**, creation starts directly. Leave the setting as the user configured it and follow the job under the editor toolbar without waiting for a confirmation prompt.
+4. Wait through **Opening X Articles** or **Uploading images to X**. On **Draft created in X**, follow **Open draft in X** and verify the title, content, images and cover. In X **Preview**, visually check both edges of very wide images or horizontal Mermaid diagrams for cropping. If a diagram is cropped, prefer a more compact or vertical layout. Return the draft URL. The editor's `#draft-status` exposes `data-status`, `data-draft-url` and `data-error-code` for tools that can read the DOM.
 
 | What you see | What to do |
 | --- | --- |
@@ -37,7 +37,7 @@ Use any browser-use tool that can operate in a desktop Chromium session signed i
 | `uncertain`, timeout or lost status | Check the companion review and the X Articles list before attempting again. The previous draft may exist. |
 | `missing` | The staged job is gone. Check the review and X Articles before staging another copy. |
 
-**Browser tools.** Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. Use the tool's file chooser or the inputs named **Import Markdown file**, **Add image files** and **Choose cover image**. If the tool cannot access the companion tab, choose local files or reach the intended session, hand that step to the user.
+**Browser tools.** Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. If the editor button's tooltip or accessible name differs from its visible label, locate it by the visible text **Create X draft**. Use the tool's file chooser or the inputs named **Import Markdown file**, **Add image files** and **Choose cover image**. If the tool cannot access the companion tab, choose local files or reach the intended session, hand that step to the user.
 
 ## 3. Manual fallback
 
@@ -61,7 +61,7 @@ Each problem names a line or a file. Prefer the lossless flags over editing text
 
 ## Boundaries
 
-- Keep the companion's per-draft review enabled. The user confirms each draft in the companion.
+- Recommend the companion's per-draft review. When it is enabled, the user confirms the draft in the companion.
 - Never click **Publish** in X Articles. The companion creates drafts only. A person reviews the exact version and publishes manually with separate approval.
 - `warnings` are not blockers (inline code styling, task lists, wikilinks, shell pipes, downscaled images). Report them; do not rewrite the article to silence them unless the user asks.
 - Check the previous result in X before another attempt when creation is uncertain.
