@@ -23,7 +23,7 @@ The script uses the website's content checks and outputs JSON without opening a 
 
 ## 2. Create a draft with the available browser
 
-Prefer the browser tool already available to the agent in the desktop Chromium profile signed in to the intended X account with Articles access and the [md2xarticle companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) enabled (0.1.2+ for covers and status). Verify **Create drafts without this review** is off in the companion's settings. Ask the user to verify it when the tool cannot access settings.
+Use any browser-use tool that can operate in a desktop Chromium session signed in to the intended X account with Articles access and the [md2xarticle companion](https://chromewebstore.google.com/detail/ojpjldmiiibgjnbjfiacaoenfgpdhbbh) enabled (0.1.2+ for covers and status). Verify **Create drafts without this review** is off in the companion's settings. Ask the user to verify it when the tool cannot access settings.
 
 1. Open the editor in that profile. **Import Markdown** using `loaded` and `images` together, or import `loaded` first, then attach `images` through **Images → Add images**. For text-only articles you can paste `loaded` into **Markdown source**. When pasting, check the title and clear any cover or attachments left from an earlier article.
 2. If `coverInput` is set, select it through **Images → Cover → Choose cover** (or **Replace cover**). Wait for **Preview up to date**, an enabled **Create X draft**, and a ready cover preview if one is expected (`#article-cover[data-state="ready"]`). Check the preview's title and assets. Resolve any issues displayed above it (`#draft-issues`) before proceeding.
@@ -37,7 +37,7 @@ Prefer the browser tool already available to the agent in the desktop Chromium p
 | `uncertain`, timeout or lost status | Check the companion review and the X Articles list before attempting again. The previous draft may exist. |
 | `missing` | The staged job is gone. Check the review and X Articles before staging another copy. |
 
-**Browser tools.** A built-in browser MCP or Claude in Chrome can use the visible editor controls in its connected profile. With `ego-browser`, use the existing signed-in session for navigation and form controls. If using an existing Playwright setup, use its configured session and file chooser, or the inputs named **Import Markdown file**, **Add image files** and **Choose cover image**. If your tool cannot reach the companion tab, choose local files, or access the correct profile, hand that step to the user.
+**Browser tools.** Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. Use the tool's file chooser or the inputs named **Import Markdown file**, **Add image files** and **Choose cover image**. If the tool cannot access the companion tab, choose local files or reach the intended session, hand that step to the user.
 
 ## 3. Manual fallback
 

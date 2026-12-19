@@ -27,12 +27,13 @@ ln -s "$PWD/x-article-studio/skills/md2xarticle" ~/.agents/skills/md2xarticle</c
   --cover /path/to/cover.png \
   --endnotes --flatten-lists</code></pre>
 <h3>2. Use your existing signed-in browser tool</h3>
-<p>Open md2xarticle.com in the profile signed in to X with the companion enabled. Use whichever tool already controls that profile, such as a built-in browser MCP, Claude in Chrome, ego-browser or an existing Playwright session. Keep <strong>Create drafts without this review</strong> off in the companion settings.</p>
+<p>Use any browser-use tool that can open md2xarticle.com in a desktop Chromium session signed in to the intended X account with Articles access and the md2xarticle companion enabled. Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. Keep <strong>Create drafts without this review</strong> off in the companion settings.</p>
 <ol>
 <li>Use <strong>Import Markdown</strong> with the prepared Markdown and its images, or attach the images separately from <strong>Images</strong>. If <code>coverInput</code> is present, attach it in <strong>Images → Cover</strong>. A remote frontmatter cover loads in the editor.</li>
 <li>Wait for <strong>Preview up to date</strong> and an enabled <strong>Create X draft</strong>. Check the title, content, images and cover, and resolve any issues shown above the preview. With your approval, the agent clicks <strong>Create X draft</strong> on the website.</li>
 <li>When the editor says it is waiting for confirmation, review the staged article and click <strong>Create X draft</strong> in the companion tab. Follow the job under the editor toolbar. After <strong>Draft created in X</strong> appears, the agent opens <strong>Open draft in X</strong>, verifies the draft and returns the URL.</li>
 </ol>
+<p>Use the tool's file chooser or the inputs named <strong>Import Markdown file</strong>, <strong>Add image files</strong> and <strong>Choose cover image</strong>. If the tool cannot access the companion tab, choose local files or reach the intended session, you can take over that step.</p>
 <p>If the companion setup dialog appears, enable the companion in the same profile and reload. If the draft fails, follow the error in the editor or companion. If the result is uncertain or the status disappears, check the companion review and X Articles before retrying.</p>
 <h3>3. Create a draft by hand</h3>
 <ol>
