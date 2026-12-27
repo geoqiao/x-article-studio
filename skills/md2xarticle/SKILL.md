@@ -28,7 +28,7 @@ Use any browser-use tool that can operate in a desktop Chromium session signed i
 1. Open the editor in that profile. **Import Markdown** using `loaded` and `images` together, or import `loaded` first, then attach `images` through **Images → Add images**. For text-only articles you can paste `loaded` into **Markdown source**. When pasting, check the title and clear any cover or attachments left from an earlier article.
 2. If `coverInput` is set, select it through **Images → Cover → Choose cover** (or **Replace cover**). Wait for **Preview up to date**, an enabled **Create X draft**, and a ready cover preview if one is expected (`#article-cover[data-state="ready"]`). Check the preview's title and assets. Resolve any issues displayed above it (`#draft-issues`) before proceeding.
 3. With the user's authorization, click the editor's **Create X draft** once. When the editor says **Waiting for your confirmation in the companion review**, have the user check the staged article and click **Create X draft** in the companion tab. If the user already enabled **Create drafts without this review**, creation starts directly. Leave the setting as the user configured it and follow the job under the editor toolbar without waiting for a confirmation prompt.
-4. Wait through **Opening X Articles** or **Uploading images to X**. On **Draft created in X**, follow **Open draft in X** and verify the title, content, images and cover. In X **Preview**, visually check both edges of very wide images or horizontal Mermaid diagrams for cropping. If a diagram is cropped, prefer a more compact or vertical layout. Return the draft URL. The editor's `#draft-status` exposes `data-status`, `data-draft-url` and `data-error-code` for tools that can read the DOM.
+4. Wait through **Opening X Articles** or **Uploading images to X**. On **Draft created in X**, follow **Open draft in X**, use the [draft verification checklist](#draft-verification-checklist), and return the draft URL. The editor's `#draft-status` exposes `data-status`, `data-draft-url` and `data-error-code` for tools that can read the DOM.
 
 | What you see | What to do |
 | --- | --- |
@@ -39,10 +39,16 @@ Use any browser-use tool that can operate in a desktop Chromium session signed i
 
 **Browser tools.** Examples include Ego Lite, browser plugins for ChatGPT, Claude or Playwright, and an agent's built-in browser-use capability. If the editor button's tooltip or accessible name differs from its visible label, locate it by the visible text **Create X draft**. Use the tool's file chooser or the inputs named **Import Markdown file**, **Add image files** and **Choose cover image**. If the tool cannot access the companion tab, choose local files or reach the intended session, hand that step to the user.
 
+### Draft verification checklist
+
+- **Image captions and ALT.** List image occurrences in article order, including each placement of a reused image. For each source caption, confirm the native X caption is saved on the matching image before removing duplicate caption text from the body. Fill the separate ALT field only on request.
+- **Read-back and resume.** Record the draft edit URL and the last block confirmed saved. For an authorized fix to an existing draft, read back the current version, preserve manual edits, change only the specified blocks, and recheck adjacent paragraphs. If an upload or save stalls in the X editor, verify the save state and cursor position before resuming from the last saved block. Avoid overwrites and duplicate pastes. Bulk replacement from revised Markdown is outside this workflow.
+- **X reading preview.** After creation or revision, check the title and body against the approved article, then open X **Preview** and spot-check (1) the first paragraph after each image or code block for unintended quote formatting, (2) the final paragraph for completeness, (3) code indentation and blank lines, (4) the first and last cells of tables, (5) image order and matching captions, and (6) cover cropping with the approved cover and assets. Check both edges of wide images and horizontal Mermaid diagrams. If a diagram is cropped, prefer a more compact or vertical layout.
+
 ## 3. Manual fallback
 
 1. Run preflight and give the user the verified `loaded` path and any `images` and `coverInput`.
-2. The user opens [md2xarticle.com](https://md2xarticle.com/) in their signed-in Chromium browser with the companion, pastes the prepared Markdown (or imports it with its assets), checks the preview and clicks **Create X draft**. They confirm in the companion review and use **Open draft in X** to check the result.
+2. The user opens [md2xarticle.com](https://md2xarticle.com/) in their signed-in Chromium browser with the companion, pastes the prepared Markdown (or imports it with its assets), checks the preview and clicks **Create X draft**. They confirm in the companion review and use **Open draft in X** to follow the [draft verification checklist](#draft-verification-checklist).
 
 ## Fixing `problems`
 
