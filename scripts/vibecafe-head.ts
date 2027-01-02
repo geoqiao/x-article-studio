@@ -4,6 +4,13 @@ import type { Plugin } from 'vite';
 
 // The local client enforces the production origin and browser privacy signals.
 const script = '<script defer src="/telemetry.js" data-vc-product-id="cmu4b884000000agmn23vud8y"></script>';
+const clarityGuides = new Set([
+  'support.html',
+  'x-article-tables.html',
+  'mermaid-diagrams-x-articles.html',
+  'markdown-images-x-articles.html',
+  'x-article-agent-skill.html',
+]);
 
 function sharedHead(html: string): string {
   // Replace an existing integration rather than accumulating script tags.
@@ -17,7 +24,10 @@ function sharedHead(html: string): string {
   return withoutTelemetry.replace(/<\/head\s*>/i, `${script}\n</head>`);
 }
 
-export function vibeCafeHead(): Plugin {
+export function vibeCafeHead(clarityId = ''): Plugin {
+  const clarityTag = /^[a-z0-9]+$/i.test(clarityId)
+    ? `<script defer src="/clarity.js" data-clarity-id="${clarityId}"></script>`
+    : '';
   let publicDir: string;
   let outputDir: string;
   return {
@@ -35,7 +45,11 @@ export function vibeCafeHead(): Plugin {
         .filter(file => file.endsWith('.html'));
       await Promise.all(pages.map(async file => {
         const path = resolve(outputDir, file);
-        await writeFile(path, sharedHead(await readFile(path, 'utf8')));
+        // Keep a single writer for both head additions on copied pages.
+        const html = sharedHead(await readFile(path, 'utf8'));
+        await writeFile(path, clarityTag && clarityGuides.has(file)
+          ? html.replace(/<\/head\s*>/i, `${clarityTag}\n</head>`)
+          : html);
       }));
     },
   };

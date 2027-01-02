@@ -4,10 +4,11 @@ import { vibeCafeHead } from './scripts/vibecafe-head';
 
 export default defineConfig(({ mode }) => {
   const token = loadEnv(mode, process.cwd(), 'WEBMCP_').WEBMCP_ORIGIN_TRIAL_TOKEN?.trim();
+  const clarityId = loadEnv(mode, process.cwd(), 'VITE_CLARITY_').VITE_CLARITY_ID?.trim();
   return {
     plugins: [
       react(),
-      vibeCafeHead(),
+      vibeCafeHead(clarityId),
       {
         name: 'webmcp-origin-trial',
         transformIndexHtml: () => token
