@@ -143,6 +143,7 @@ export default function App() {
   const backdropPointer = useRef<number | null>(null);
   const activeAssets = useRef<PreparedArticle | undefined>(undefined);
   const importSequence = useRef(0);
+  const attachmentRestoreFailed = useRef(false);
 
   const plan = useMemo(
     () => createArticlePlan(tokenize, markdown, tableMode, title, documentPath, settings),
@@ -250,13 +251,22 @@ export default function App() {
           setTableMode(mode);
           setDocumentPath(path);
           const entries = saved.files || [];
-          if (!saved.attachmentVersion && entries.length) {
-            const draftPlan = await planBrowserDocument(saved.markdown, mode, saved.title || "", path);
+          let restored = new Map(entries);
+          try {
+            if (!saved.attachmentVersion && entries.length) {
+              const draftPlan = await planBrowserDocument(saved.markdown, mode, saved.title || "", path);
+              const sources = draftPlan.assets.filter(asset => asset.kind === "image").map(asset => asset.source);
+              if (draftPlan.cover) sources.push(draftPlan.cover.source);
+              restored = restoreLocalFiles(entries, sources);
+            }
+          } catch {
             if (cancelled) return;
-            const sources = draftPlan.assets.filter(asset => asset.kind === "image").map(asset => asset.source);
-            if (draftPlan.cover) sources.push(draftPlan.cover.source);
-            setFiles(restoreLocalFiles(entries, sources));
-          } else setFiles(new Map(entries));
+            // Preserve the saved record if a required parser chunk could not load.
+            attachmentRestoreFailed.current = true;
+            setSaving("Could not restore saved attachments · reload to retry");
+          }
+          if (cancelled) return;
+          setFiles(restored);
           if (saved.handles && typeof saved.handles === "object")
             setHandles(saved.handles);
           if (openTableExample) setModal("table-example");
@@ -380,7 +390,7 @@ export default function App() {
   }, [plan, files, documentPath, booting, waitingForChecks, hasContent, retry]);
 
   useEffect(() => {
-    if (booting) return;
+    if (booting || attachmentRestoreFailed.current) return;
     setSaving("Saving…");
     const timer = setTimeout(() => {
       saveDraft({ markdown, title, tableMode, documentPath }, files, handles)
@@ -821,6 +831,7 @@ export default function App() {
   }
 
   function clearPreparedArticle() {
+    attachmentRestoreFailed.current = false;
     assetCache.current.clear();
     setHighlightedLine(undefined);
     setDraftJob(null);
