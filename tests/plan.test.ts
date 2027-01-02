@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { markdownToContentState } from '@kaitox/x-article';
+import { needsMarkupTokenizer, planBrowserDocument } from '../src/browser-plan';
 import { createPlan, shellPipeLines } from '../src/plan';
 import { rewriteImageDestinations } from '../src/portable';
 import { convertFootnotesToEndnotes, simplifyNestedLists } from '../src/normalize';
 
 describe('Markdown to X preparation plan', () => {
+  it.each([
+    [false, '# Article\n\nOne<br>Two\n\n| A | B |\n| - | - |\n| 1 | 2 |'],
+    [true, '# Obsidian\n\n![[chart.png]]\n\n[[Related note]]\n\nA claim[^note].\n\n[^note]: A source.'],
+    [true, '# Literal syntax\n\n```md\n![[chart.png]]\n[^note]\n```\n\nContinue here.'],
+  ])('matches synchronous preflight when source offsets are needed: %s', async (needsOffsets, source) => {
+    expect(needsMarkupTokenizer(source)).toBe(needsOffsets);
+    expect(await planBrowserDocument(source, 'native')).toEqual(createPlan(source));
+  });
+
   it('keeps tables native while turning Mermaid into an image at its original position', () => {
     const md = '# 标题 🚀\n\nBefore\n\n![Photo](./photo.png)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```mermaid\ngraph LR\n A-->B\n```\n\nAfter';
     const plan = createPlan(md);

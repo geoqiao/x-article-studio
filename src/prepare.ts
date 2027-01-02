@@ -1,35 +1,15 @@
-import DOMPurify from 'dompurify';
-import { renderPreviewHtml } from '@kaitox/x-article';
 import { COVER_KEY, createLocalFileResolver, fetchImageFile, MAX_TOTAL_BYTES, sha256, toBase64 } from './files';
 import { normalizeImage, type NormalizedImage } from './images';
-import { renderDiagram, renderTable } from './render';
-import { safeFileStem } from './plan';
-import { rewriteImageDestinations } from './portable';
+import { safeFileStem } from './article-plan';
+import { safePreview } from './preview-html';
+import { disposeAssets } from './prepared-assets';
 import type { ArticlePlan, AssetProgress, AssetSpec, Issue, LocalAssetMap, PreparedArticle, PreparedAsset } from './types';
+
+export { disposeArticle, disposeAssets } from './prepared-assets';
 
 type CachedAsset = NormalizedImage & { input: File | string; sha256: string; base64: string };
 export type AssetCache = Map<string, CachedAsset>;
 const IMAGE_CONCURRENCY = 6;
-
-export function safePreview(plan: ArticlePlan, assets: PreparedAsset[] = [], { omitAssets = false } = {}): string {
-  const urls = new Map(assets.map((a) => [a.spec.source, a.url]));
-  const placements: string[] = [];
-  let placement = 0;
-  const html = renderPreviewHtml(plan.markdown, { title: plan.title || 'Untitled article', resolveImage: (src) => { placements.push(src); return urls.get(src); } })
-    .replace(/<figure class="xp-fig">/g, () => {
-      const source = placements[placement++];
-      const asset = plan.assets.find((item) => item.source === source);
-      return `<figure class="xp-fig"${asset ? ` data-asset-id="${asset.id}"` : ''}>`;
-    })
-    .replaceAll('图片加载中…', omitAssets
-      ? 'Image placeholder. Use the editor to prepare article assets.'
-      : 'Image not ready. Choose a file below or check the image details.')
-    .replaceAll('（正文为空）', 'Your article preview will appear here.');
-  // Sanitize third-party renderer output even when it currently escapes content.
-  // Local-file previews have opaque origins and create blob:null/... URLs.
-  // resolveImage above supplies only object URLs created from prepared assets.
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'iframe', 'form', 'input'], FORBID_ATTR: ['style'], ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|blob:(?:https?:\/\/|null\/)|[#/])/i });
-}
 
 export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, documentPath: string, onProgress: (p: AssetProgress) => void, signal: AbortSignal, cache: AssetCache = new Map()): Promise<PreparedArticle> {
   const issues: Issue[] = [...plan.issues];
@@ -60,9 +40,13 @@ export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, do
       if (cached?.input === input) return { cached };
       cache.delete(cacheKey);
       let blob: Blob;
-      if (spec.kind === 'mermaid') blob = await renderDiagram(spec.code || '', signal);
-      else if (spec.kind === 'table') blob = await renderTable(spec.headers || [], spec.rows || [], signal);
-      else if (file) blob = file;
+      if (spec.kind === 'mermaid' || spec.kind === 'table') {
+        const { renderDiagram, renderTable } = await import('./render');
+        signal.throwIfAborted();
+        blob = spec.kind === 'mermaid'
+          ? await renderDiagram(spec.code || '', signal)
+          : await renderTable(spec.headers || [], spec.rows || [], signal);
+      } else if (file) blob = file;
       else if (/^https?:\/\//i.test(spec.source)) blob = await fetchImageFile(spec.source, signal);
       else {
         reason = 'missing-file';
@@ -138,13 +122,12 @@ export async function prepareArticle(plan: ArticlePlan, files: LocalAssetMap, do
   return { plan, assets, cover, issues, previewHtml: safePreview(plan, assets), bundle: { schemaVersion: 1, jobId: crypto.randomUUID(), title: plan.title, markdown: plan.markdown, assets: bundleAssets, createdAt: new Date().toISOString(), ...(bundleCover ? { cover: bundleCover } : {}) } };
 }
 
-export function disposeAssets(assets: PreparedAsset[]): void { for (const asset of assets) URL.revokeObjectURL(asset.url); }
-
-export function disposeArticle(article: PreparedArticle): void { disposeAssets(article.cover ? [...article.assets, article.cover] : article.assets); }
-
 export async function exportArticle(prepared: PreparedArticle): Promise<Blob> {
   if (prepared.issues.some((i) => i.severity === 'error')) throw new Error('Resolve the blocking issues before exporting a complete article.');
-  const { default: JSZip } = await import('jszip');
+  const [{ default: JSZip }, { rewriteImageDestinations }] = await Promise.all([
+    import('jszip'),
+    import('./portable'),
+  ]);
   const zip = new JSZip();
   const destinations = new Map(prepared.assets.map((a) => [a.spec.source, `assets/${a.fileName}`]));
   const markdown = rewriteImageDestinations(prepared.bundle.markdown, destinations);

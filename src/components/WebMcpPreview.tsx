@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { createPlan, MAX_MARKDOWN_LENGTH } from "../plan";
-import { safePreview } from "../prepare";
+import { MAX_MARKDOWN_LENGTH } from "../article-plan";
+import { planBrowserDocument } from "../browser-plan";
+import { safePreview } from "../preview-html";
 
 const inputSchema = {
   type: "object",
@@ -58,7 +59,7 @@ export function WebMcpPreview() {
           description: "Show a temporary X Article preview and return Markdown counts and compatibility diagnostics. Article assets appear as placeholders. The editor draft is preserved.",
           inputSchema,
           annotations: { readOnlyHint: true, untrustedContentHint: true },
-          execute(input, invocation) {
+          async execute(input, invocation) {
             controller.signal.throwIfAborted();
             invocation?.signal?.throwIfAborted();
             const { markdown, title, format = "native" } =
@@ -73,7 +74,9 @@ export function WebMcpPreview() {
               return { error: 'Choose "native" or "image" for the table format.' };
             }
             try {
-              const plan = createPlan(markdown, format, title);
+              const plan = await planBrowserDocument(markdown, format, title);
+              controller.signal.throwIfAborted();
+              invocation?.signal?.throwIfAborted();
               const hasAssets = plan.assets.length > 0 || !!plan.cover;
               const errors = plan.issues.filter(issue => issue.severity === "error");
               const warnings = plan.issues.filter(issue => issue.severity === "warning");

@@ -9,6 +9,12 @@ import { runBuild, withBuildFixture } from './build-fixture';
 const origin = 'https://md2xarticle.com';
 const sitemapNamespace = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 const sitemapUrl = `${origin}/sitemap.xml`;
+const guidePaths = [
+  '/x-article-tables',
+  '/mermaid-diagrams-x-articles',
+  '/markdown-images-x-articles',
+  '/x-article-agent-skill',
+];
 
 function validateRobots(robots: string) {
   const agents = new Set<string>();
@@ -44,7 +50,7 @@ function validateRobots(robots: string) {
   assert(linksSitemap, `robots.txt must reference ${sitemapUrl}`);
 }
 
-function sitemapLocations(xml: string) {
+function sitemapEntries(xml: string) {
   const document = new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'application/xml');
   const root = document.documentElement;
   assert(root?.localName === 'urlset' && root.namespaceURI === sitemapNamespace && !document.doctype,
@@ -59,14 +65,55 @@ function sitemapLocations(xml: string) {
     assert(URL.canParse(href), `Invalid sitemap URL: ${href}`);
     const url = new URL(href);
     assert(url.origin === origin && href === `${origin}${url.pathname}`, `Unexpected sitemap URL: ${href}`);
-    return url;
+    return { url, lastModified: entry.getElementsByTagNameNS(sitemapNamespace, 'lastmod')[0]?.textContent };
   });
-  assert.equal(new Set(locations.map(url => url.href)).size, locations.length, 'sitemap.xml contains duplicate URLs');
+  assert.equal(new Set(locations.map(({ url }) => url.href)).size, locations.length, 'sitemap.xml contains duplicate URLs');
   return locations;
 }
 
 function htmlElements(parent: DefaultTreeAdapterTypes.ParentNode): DefaultTreeAdapterTypes.Element[] {
   return parent.childNodes.flatMap(node => 'tagName' in node ? [node, ...htmlElements(node)] : []);
+}
+
+function structuredData(elements: DefaultTreeAdapterTypes.Element[]) {
+  const script = elements.find(element => element.tagName === 'script'
+    && element.attrs.some(attribute => attribute.name === 'type' && attribute.value === 'application/ld+json'));
+  assert(script, 'Expected a JSON-LD script');
+  return JSON.parse(script.childNodes.map(node => 'value' in node ? node.value : '').join(''));
+}
+
+function validateGuide(source: string, url: URL, lastModified: string | null | undefined, authorId: string) {
+  const elements = htmlElements(parse(source));
+  const data = structuredData(elements);
+  expect(data['@context']).toBe('https://schema.org');
+  const article = data['@graph'].find((entry: { '@type': string }) => entry['@type'] === 'TechArticle');
+  const breadcrumbs = data['@graph'].find((entry: { '@type': string }) => entry['@type'] === 'BreadcrumbList');
+  const headline = elements.find(element => element.tagName === 'h1')?.childNodes
+    .map(node => 'value' in node ? node.value : '').join('').trim();
+  const description = elements.find(element => element.tagName === 'meta'
+    && element.attrs.some(attribute => attribute.name === 'name' && attribute.value === 'description'))
+    ?.attrs.find(attribute => attribute.name === 'content')?.value ?? '';
+
+  expect(article).toMatchObject({
+    mainEntityOfPage: url.href,
+    headline,
+    description,
+    author: { '@type': 'Person', '@id': authorId, name: 'Geo Qiao' },
+  });
+  // Update both dates when the guide content or structured data changes.
+  expect(lastModified).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(article.dateModified).toBe(lastModified);
+  expect(breadcrumbs.itemListElement).toEqual([
+    { '@type': 'ListItem', position: 1, name: 'md2xarticle', item: `${origin}/` },
+    { '@type': 'ListItem', position: 2, name: headline, item: url.href },
+  ]);
+  if (url.pathname === '/x-article-agent-skill') {
+    expect(description.length).toBeGreaterThanOrEqual(145);
+    expect(description.length).toBeLessThanOrEqual(155);
+    for (const term of ['Claude Code', 'Codex', 'Agent Skill', 'X Articles']) {
+      expect(description).toContain(term);
+    }
+  }
 }
 
 function validatePage(source: string, href: string) {
@@ -97,8 +144,8 @@ function validatePage(source: string, href: string) {
 
 function validateStaticSeo(robots: string, sitemap: string, pages: ReadonlyMap<string, string>) {
   validateRobots(robots);
-  const locations = sitemapLocations(sitemap);
-  for (const url of locations) {
+  const locations = sitemapEntries(sitemap);
+  for (const { url } of locations) {
     const path = decodeURIComponent(url.pathname.slice(1));
     // Cloudflare serves clean URLs from .html files and directory index pages.
     const candidates = !path || path.endsWith('/') ? [`${path}index.html`]
@@ -116,7 +163,16 @@ describe('production website SEO', () => {
     const dist = join(cwd, 'dist');
     const read = (path: string) => readFileSync(join(dist, path), 'utf8');
     const pages = new Map(globSync('**/*.html', { cwd: dist }).map(path => [path, read(path)]));
-    const count = validateStaticSeo(read('robots.txt'), read('sitemap.xml'), pages);
+    const sitemap = read('sitemap.xml');
+    const count = validateStaticSeo(read('robots.txt'), sitemap, pages);
+    const authorId = structuredData(htmlElements(parse(read('index.html')))).author['@id'];
+    expect(authorId).toBe('https://geoqiao.me/#person');
+    const entries = sitemapEntries(sitemap);
+    for (const path of guidePaths) {
+      const entry = entries.find(({ url }) => url.pathname === path);
+      assert(entry, `Missing guide in sitemap: ${path}`);
+      validateGuide(read(`${path.slice(1)}.html`), entry.url, entry.lastModified, authorId);
+    }
     console.info(`Production SEO: robots.txt, sitemap.xml, and ${count} canonical HTML pages verified`);
   }), 120_000);
 });
@@ -152,7 +208,7 @@ describe('static SEO validator', () => {
   });
 
   it('rejects malformed sitemap XML', () => {
-    expect(() => sitemapLocations(sitemap.replace('</url>', '</wrong>'))).toThrow();
+    expect(() => sitemapEntries(sitemap.replace('</url>', '</wrong>'))).toThrow();
   });
 
   it('rejects malformed robots.txt and an incorrect sitemap declaration', () => {

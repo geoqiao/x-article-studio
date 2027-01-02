@@ -10,7 +10,7 @@ import {
   Table2,
 } from "lucide-react";
 import { MarkdownEditor } from "../MarkdownEditor";
-import { MAX_MARKDOWN_LENGTH } from "../plan";
+import { MAX_MARKDOWN_LENGTH } from "../article-plan";
 
 const FENCE = String.fromCharCode(96).repeat(3);
 
