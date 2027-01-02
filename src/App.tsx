@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, CircleAlert, LoaderCircle, X } from "lucide-react";
 import {
-  createPlan,
+  createArticlePlan,
   MAX_MARKDOWN_LENGTH,
   safeFileStem,
   shellPipeLines,
-} from "./plan";
+} from "./article-plan";
 import {
-  prepareArticle,
-  safePreview,
-  disposeArticle,
-  exportArticle,
-  type AssetCache,
-} from "./prepare";
-import { exportDraftBackup } from "./backup";
-import { convertFootnotesToEndnotes, simplifyNestedLists } from "./normalize";
+  loadMarkupTokenizer,
+  needsMarkupTokenizer,
+  planBrowserDocument,
+} from "./browser-plan";
+import { safePreview } from "./preview-html";
+import { disposeArticle } from "./prepared-assets";
+import type { AssetCache } from "./prepare";
+import {
+  convertFootnotesToEndnotes,
+  simplifyNestedLists,
+  type MarkupTokenizer,
+} from "./normalize-markup";
 import {
   COVER_KEY,
   createLocalFileResolver,
@@ -55,11 +59,7 @@ import { SourcePanel } from "./components/SourcePanel";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { StatusBar } from "./components/StatusBar";
 import { WebMcpPreview } from "./components/WebMcpPreview";
-import {
-  StudioDialogs,
-  type ManualCopy,
-  type Modal,
-} from "./components/StudioDialogs";
+import type { ManualCopy, Modal, StudioDialogs } from "./components/StudioDialogs";
 import type {
   AssetProgress,
   LocalAssetMap,
@@ -114,11 +114,14 @@ export default function App() {
   }>();
   const [busy, setBusy] = useState(true);
   const [progress, setProgress] = useState<Record<string, AssetProgress>>({});
-  const [renderError, setRenderError] = useState("");
+  const [assetRenderError, setRenderError] = useState("");
+  const [tokenize, setTokenize] = useState<MarkupTokenizer>();
+  const [tokenizerError, setTokenizerError] = useState("");
   const [retry, setRetry] = useState(0);
   const [phone, setPhone] = useState(false);
   const [mobileView, setMobileView] = useState<"write" | "preview">("write");
   const [modal, setModal] = useState<Modal>(null);
+  const [Dialogs, setDialogs] = useState<typeof StudioDialogs>();
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState("");
   const [bridge, setBridge] = useState(false);
@@ -136,14 +139,19 @@ export default function App() {
   const imageInput = useRef<HTMLInputElement>(null);
   const coverInput = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const dialogAsset = useRef<string | undefined>(undefined);
   const backdropPointer = useRef<number | null>(null);
   const activeAssets = useRef<PreparedArticle | undefined>(undefined);
   const importSequence = useRef(0);
 
   const plan = useMemo(
-    () => createPlan(markdown, tableMode, title, documentPath, settings),
-    [markdown, tableMode, title, documentPath, settings],
+    () => createArticlePlan(tokenize, markdown, tableMode, title, documentPath, settings),
+    [tokenize, markdown, tableMode, title, documentPath, settings],
   );
+  const waitingForChecks = !tokenize && needsMarkupTokenizer(markdown);
+  const hasNestedLists = plan.issues.some((issue) => issue.id === "nested-list");
+  const needsTokenizer = waitingForChecks || (!tokenize && hasNestedLists);
+  const renderError = (needsTokenizer && tokenizerError) || assetRenderError;
   const current =
     prepared?.article.plan === plan &&
     prepared.files === files &&
@@ -153,10 +161,11 @@ export default function App() {
   const issues = hasContent ? (current ? article!.issues : plan.issues) : [];
   const errors = issues.filter((issue) => issue.severity === "error");
   const warnings = issues.filter((issue) => issue.severity === "warning");
-  const ready = current && !!article && !busy && !errors.length && !renderError;
+  const ready = !waitingForChecks && current && !!article && !busy && !errors.length && !renderError;
   const canCopyBody =
     hasContent &&
     !booting &&
+    !waitingForChecks &&
     !plan.issues.some(
       (issue) =>
         issue.severity === "error" &&
@@ -165,17 +174,17 @@ export default function App() {
   const canExport = hasContent && !booting && !exporting;
   const simplifiedLists = useMemo(
     () =>
-      plan.issues.some((issue) => issue.id === "nested-list")
-        ? simplifyNestedLists(markdown)
+      tokenize && hasNestedLists
+        ? simplifyNestedLists(markdown, tokenize)
         : markdown,
-    [markdown, plan],
+    [markdown, hasNestedLists, tokenize],
   );
   const endnotes = useMemo(
     () =>
-      plan.issues.some((issue) => issue.id === "footnote")
-        ? convertFootnotesToEndnotes(markdown)
+      tokenize && plan.issues.some((issue) => issue.id === "footnote")
+        ? convertFootnotesToEndnotes(markdown, tokenize)
         : markdown,
-    [markdown, plan],
+    [markdown, plan, tokenize],
   );
   const fileSystemAccess = supportsFileSystemAccess();
   const updating =
@@ -242,7 +251,8 @@ export default function App() {
           setDocumentPath(path);
           const entries = saved.files || [];
           if (!saved.attachmentVersion && entries.length) {
-            const draftPlan = createPlan(saved.markdown, mode, saved.title || "", path);
+            const draftPlan = await planBrowserDocument(saved.markdown, mode, saved.title || "", path);
+            if (cancelled) return;
             const sources = draftPlan.assets.filter(asset => asset.kind === "image").map(asset => asset.source);
             if (draftPlan.cover) sources.push(draftPlan.cover.source);
             setFiles(restoreLocalFiles(entries, sources));
@@ -311,9 +321,20 @@ export default function App() {
     };
   }, [trackedJobId, tracking]);
 
+  useEffect(() => {
+    if (!needsTokenizer) return;
+    let cancelled = false;
+    setTokenizerError("");
+    void loadMarkupTokenizer().then(
+      (parser) => { if (!cancelled) setTokenize(() => parser); },
+      () => { if (!cancelled) setTokenizerError("Could not load Markdown checks. Reload the editor and try again."); },
+    );
+    return () => { cancelled = true; };
+  }, [needsTokenizer, retry]);
+
   // Updating the document always updates the preview.
   useEffect(() => {
-    if (booting) return;
+    if (booting || waitingForChecks) return;
     const controller = new AbortController();
     setBusy(hasContent);
     setProgress({});
@@ -321,6 +342,8 @@ export default function App() {
     const timer = setTimeout(async () => {
       if (!hasContent) return;
       try {
+        const { prepareArticle } = await import("./prepare");
+        if (controller.signal.aborted) return;
         const result = await prepareArticle(
           plan,
           files,
@@ -354,7 +377,7 @@ export default function App() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [plan, files, documentPath, booting, hasContent, retry]);
+  }, [plan, files, documentPath, booting, waitingForChecks, hasContent, retry]);
 
   useEffect(() => {
     if (booting) return;
@@ -398,10 +421,28 @@ export default function App() {
   }, [documentHandle]);
 
   useEffect(() => {
+    if (!modal || Dialogs) return;
+    let cancelled = false;
+    void import("./components/StudioDialogs").then(
+      ({ StudioDialogs }) => { if (!cancelled) setDialogs(() => StudioDialogs); },
+      () => {
+        if (cancelled) return;
+        setModal(null);
+        setNotice("Could not open this panel. Reload the editor and try again.");
+      },
+    );
+    return () => { cancelled = true; };
+  }, [modal, Dialogs]);
+
+  useEffect(() => {
     backdropPointer.current = null;
-    if (modal && !dialog.current?.open) dialog.current?.showModal();
+    if (modal && dialog.current && !dialog.current.open) dialog.current.showModal();
     if (!modal && dialog.current?.open) dialog.current.close();
-  }, [modal]);
+    if (modal === "images" && dialog.current?.open && dialogAsset.current) {
+      document.getElementById("asset-" + dialogAsset.current)?.scrollIntoView({ block: "nearest" });
+      dialogAsset.current = undefined;
+    }
+  }, [modal, Dialogs]);
 
   useEffect(() => {
     if (!notice) return;
@@ -468,10 +509,10 @@ export default function App() {
         path = normalizePath(docs[0].webkitRelativePath || docs[0].name);
       }
       if (sequence !== importSequence.current) return;
-      const target =
-        text === undefined
-          ? plan
-          : createPlan(text, tableMode, "", path, settings);
+      const target = text === undefined && !waitingForChecks
+        ? plan
+        : await planBrowserDocument(text ?? markdown, tableMode, text === undefined ? title : "", path, settings);
+      if (sequence !== importSequence.current) return;
       // A remembered image folder that is still readable supplies this article's images too.
       const folder =
         picked.folder ?? (text !== undefined ? handles.folder : undefined);
@@ -598,7 +639,7 @@ export default function App() {
         const newImages = images.filter(
           (file) =>
             file !== coverFile &&
-            !plan.assets.some((asset) => {
+            !target.assets.some((asset) => {
               try {
                 return (
                   resolveMerged(asset.source) === file
@@ -708,7 +749,8 @@ export default function App() {
           ? await readFolderImages(folder)
           : new Map<string, File>();
       if (sequence !== importSequence.current) return;
-      const next = createPlan(text, tableMode, title, documentPath, settings);
+      const next = await planBrowserDocument(text, tableMode, title, documentPath, settings);
+      if (sequence !== importSequence.current) return;
       const sources = next.assets
         .filter((asset) => asset.kind === "image")
         .map((asset) => asset.source);
@@ -813,10 +855,8 @@ export default function App() {
   }
 
   function showAsset(id: string) {
+    dialogAsset.current = id;
     setModal("images");
-    requestAnimationFrame(() =>
-      document.getElementById("asset-" + id)?.scrollIntoView({ block: "nearest" }),
-    );
   }
 
   function undoImage(source: string) {
@@ -848,8 +888,8 @@ export default function App() {
       const complete = ready && article;
       downloadBlob(
         complete
-          ? await exportArticle(article)
-          : await exportDraftBackup(
+          ? await (await import("./prepare")).exportArticle(article)
+          : await (await import("./backup")).exportDraftBackup(
               { markdown, title, tableMode, documentPath },
               files,
               issues,
@@ -1292,7 +1332,7 @@ export default function App() {
         }}
       />
 
-      <StudioDialogs
+      {Dialogs && <Dialogs
         modal={modal}
         dialogRef={dialog}
         backdropPointerRef={backdropPointer}
@@ -1345,7 +1385,7 @@ export default function App() {
           assetCache.current.clear();
           setRetry((value) => value + 1);
         }}
-      />
+      />}
       {!STANDALONE && <WebMcpPreview />}
     </div>
   );

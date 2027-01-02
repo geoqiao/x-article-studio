@@ -7,6 +7,13 @@ import { unstable_defaultWranglerConfig, unstable_startWorker } from 'wrangler';
 import apexConfig from '../cloudflare/apex/cloudflare.config';
 import wwwConfig from '../cloudflare/www/cloudflare.config';
 
+const guides = [
+  '/x-article-tables',
+  '/mermaid-diagrams-x-articles',
+  '/markdown-images-x-articles',
+  '/x-article-agent-skill',
+];
+
 describe('Cloudflare static asset redirects', () => {
   let assets: string;
   let worker: Awaited<ReturnType<typeof unstable_startWorker>>;
@@ -15,7 +22,7 @@ describe('Cloudflare static asset redirects', () => {
   beforeAll(async () => {
     assets = await mkdtemp(join(tmpdir(), 'article-studio-redirects-'));
     // Assemble the HTML and redirect assets without requiring a production build before tests.
-    const publicFiles = ['_redirects', 'support.html', 'privacy.html', 'x-article-agent-skill.html', 'x-article-tables.html'];
+    const publicFiles = ['_redirects', 'support.html', 'privacy.html', ...guides.map(path => path.slice(1) + '.html')];
     await Promise.all([
       copyFile(new URL('../index.html', import.meta.url), join(assets, 'index.html')),
       ...publicFiles.map(file => copyFile(new URL(`../public/${file}`, import.meta.url), join(assets, file))),
@@ -39,7 +46,7 @@ describe('Cloudflare static asset redirects', () => {
     if (assets) await rm(assets, { recursive: true, force: true });
   });
 
-  it.each(['/', '/x-article-tables'])('serves %s', async (path) => {
+  it.each(['/', ...guides])('serves %s', async (path) => {
     const response = await worker.fetch(new URL(path, origin), { redirect: 'manual' });
     await response.body?.cancel();
     expect(response.status).toBe(200);
@@ -49,7 +56,9 @@ describe('Cloudflare static asset redirects', () => {
     ['/index.html', '/'],
     ['/support.html', '/support'],
     ['/privacy.html', '/privacy'],
+    ...guides.map(path => [path + '.html', path]),
     ['/x-article-agent-skill/', '/x-article-agent-skill'],
+    ['/x-article-agent-skill.html?source=guide', '/x-article-agent-skill?source=guide'],
     ['/support.html?utm_source=guide&next=a%2Fb', '/support?utm_source=guide&next=a%2Fb'],
   ])('permanently redirects %s directly to %s', async (alias, destination) => {
     const response = await worker.fetch(new URL(alias, origin), { redirect: 'manual' });

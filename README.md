@@ -175,6 +175,8 @@ The [md2xarticle.com Domain property](https://search.google.com/search-console?r
 
 Google accepted the sitemap submission and the homepage indexing request. The homepage was added to Google's priority crawl queue; inclusion in search results is not yet confirmed. The sitemap report initially showed “Couldn't fetch.” Google's subsequent live URL test reported “URL is available to Google,” and its tested source contained the correct three-URL XML. The sitemap was resubmitted once after that successful live fetch; its report still showed the earlier fetch status at handoff. Check the [Sitemaps report](https://search.google.com/search-console/sitemaps?resource_id=sc-domain%3Amd2xarticle.com) after Google reprocesses it.
 
+When a task guide changes substantially, update its JSON-LD `dateModified` and the corresponding sitemap `lastmod` to the same date. The production SEO test checks that they match.
+
 ## Implementation and evidence
 
 The logo (a document page marked with the Markdown `#`) is available as [SVG](public/logo.svg) and [512-pixel PNG](public/logo.png). The header and favicon share the SVG; the standalone preview embeds it.
